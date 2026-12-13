@@ -33,14 +33,6 @@ export const FUENTE_EXTERNA_SIN_VERSION = 'external/unknown';
 /** Campo presente en origen pero sin mapping: se ignora SIN romper la importación. */
 export const IGNORADO_NO_MAPEADO = 'IGNORADO_NO_MAPEADO';
 
-/**
- * Destino «virtual» de una columna que IDENTIFICA el registro en origen
- * (p. ej. 'ID Inmueble'). No es un campo del modelo: va a
- * `proveniencia.sourceRecordId`, que es lo que alimenta la detección de
- * duplicados y la trazabilidad del registro.
- */
-export const CAMPO_IDENTIDAD_ORIGEN = 'sourceRecordId';
-
 /** Marcador de cabecera de archivos generados por el exportador propio. */
 export const MARCA_EXPORT_PROPIO = '__erpExport';
 
@@ -131,62 +123,8 @@ export interface ImportRecord {
   inmuebleDestinoId: string | null;
   /** Campos presentes en origen sin mapping (IGNORADO_NO_MAPEADO, no fatal). */
   camposDesconocidos: readonly string[];
-  /**
-   * Campos CONOCIDOS sin destino en el modelo: no son desconocidos, no se
-   * importan y cada uno lleva su motivo visible (residuales de fuentes externas
-   * sin adaptador seguro). Nunca se ocultan.
-   */
-  camposSinDestino: ReadonlyArray<{ campo: string; motivo: string }>;
-  /**
-   * Datos DECLARADOS conservados con destino persistente propio (agregados
-   * anuales, amortización/renta declaradas, fecha de registro, titularidad e
-   * inquilino pendientes…), con su valor original y su estado. Se persisten en
-   * el inmueble (`datosImportadosHistoricos`) cuando hay alta.
-   */
-  declarados?: readonly DatoConservadoImport[];
-  /** Relaciones declaradas que exigen resolución humana, con el dato que falta. */
-  relacionesPendientes?: readonly RelacionPendienteImport[];
-  /** Ranuras de titularidad resueltas por una persona (asignación explícita). */
-  titularidadResuelta?: readonly TitularidadResueltaImport[];
-  /**
-   * Vínculos de inquilino inequívocos encontrados por DNI en el mismo inmueble.
-   * NUNCA se crean contratos: se ofrecen para confirmación explícita.
-   */
-  vinculosInquilinoCandidatos?: readonly { contratoId: string; candidatoNombre?: string }[];
   warnings: readonly string[];
   conflictos: readonly string[];
-}
-
-/** Dato declarado conservado (forma persistible en el inmueble). */
-export interface DatoConservadoImport {
-  campoOrigen: string;
-  clave: string;
-  clase: 'AGREGADO_ANUAL' | 'HISTORICO_DECLARADO' | 'RELACION_PENDIENTE';
-  valor: unknown;
-  valorOriginal: unknown;
-  ejercicio: number | null;
-  categoria?: string;
-  estado: 'CONSERVADO' | 'PENDIENTE_RESOLUCION';
-  motivo: string;
-  ranura?: 1 | 2;
-}
-
-/** Relación declarada pendiente de resolución, con el dato exacto que falta. */
-export interface RelacionPendienteImport {
-  ranura: 1 | 2 | null;
-  clave: string;
-  campoOrigen: string;
-  valorOriginal: unknown;
-  motivo: string;
-}
-
-/** Ranura → titular resuelta por una persona (nunca inferida). */
-export interface TitularidadResueltaImport {
-  ranura: 1 | 2;
-  propietarioId: string;
-  porcentaje: number | null;
-  valorOriginal: unknown;
-  campoOrigen: string;
 }
 
 export type EstadoImportRun = 'DRY_RUN_COMPLETADO' | 'AUTORIZADO' | 'PROMOCIONADO' | 'PROMOCIONADO_PARCIAL';
@@ -217,11 +155,6 @@ export interface ImportRun {
   registros: readonly ImportRecord[];
   /** Agregado de campos desconocidos: campo → nº de registros afectados. */
   camposDesconocidos: ReadonlyArray<{ campo: string; registros: number }>;
-  /**
-   * Agregado de campos CONOCIDOS SIN destino: campo → motivo + nº de registros.
-   * Se muestran porque «no importado» no puede confundirse con «no leído».
-   */
-  camposSinDestino: ReadonlyArray<{ campo: string; motivo: string; registros: number }>;
   /** Resultado B4 íntegro (motor reutilizado; base de O7). */
   dryRun: DryRunResult;
   informe: string;

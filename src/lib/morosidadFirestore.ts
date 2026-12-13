@@ -32,6 +32,8 @@ import { CAMPOS_RESUMEN_PROPIETARIO, construirResumenPropietario, recortarResume
 import type { Notificacion } from '../types/notificaciones';
 import type { RepositorioMorosidad } from '../utils/morosidad/morosidadStore';
 import { reportarErrorLectura } from '../estadoDatos/canalIncidencias';
+import { esUsuarioMaster } from './adminUsuarios';
+import type { UsuarioApp } from '../types';
 
 export const EXPEDIENTES_MOROSIDAD_COL = collection(db, 'expedientes_morosidad');
 export const HISTORIAL_MOROSIDAD_COL = collection(db, 'expedientes_morosidad_hist');
@@ -55,7 +57,12 @@ function mapSnap<T>(snap: { forEach(cb: (d: { id: string; data(): unknown }) => 
 export function subscribeExpedientesMorosidad(
   callback: (items: ExpedienteMorosidad[]) => void,
   propietarioId?: string | null,
+  scope?: UsuarioApp | null,
 ): () => void {
+  if (scope !== undefined && !esUsuarioMaster(scope) && !propietarioId) {
+    callback([]);
+    return () => {};
+  }
   const q = propietarioId ? query(EXPEDIENTES_MOROSIDAD_COL, where('propietarioId', '==', propietarioId)) : EXPEDIENTES_MOROSIDAD_COL;
   return onSnapshot(
     q,
@@ -83,7 +90,12 @@ export function subscribeHistorialMorosidad(expedienteId: string, callback: (ite
 export function subscribeCompromisosMorosidad(
   callback: (items: CompromisoPago[]) => void,
   propietarioId?: string | null,
+  scope?: UsuarioApp | null,
 ): () => void {
+  if (scope !== undefined && !esUsuarioMaster(scope) && !propietarioId) {
+    callback([]);
+    return () => {};
+  }
   const q = propietarioId ? query(COMPROMISOS_MOROSIDAD_COL, where('propietarioId', '==', propietarioId)) : COMPROMISOS_MOROSIDAD_COL;
   return onSnapshot(
     q,
@@ -108,7 +120,14 @@ export function subscribeEvidenciasMorosidad(expedienteId: string, callback: (it
   );
 }
 
-export function subscribePoliticasMorosidad(callback: (items: PoliticaMorosidad[]) => void): () => void {
+export function subscribePoliticasMorosidad(
+  callback: (items: PoliticaMorosidad[]) => void,
+  scope?: UsuarioApp | null,
+): () => void {
+  if (scope !== undefined && !esUsuarioMaster(scope)) {
+    callback([]);
+    return () => {};
+  }
   return onSnapshot(
     POLITICAS_MOROSIDAD_COL,
     (snap) => {

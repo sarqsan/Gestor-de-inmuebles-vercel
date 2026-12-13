@@ -21,7 +21,6 @@ import {
   ResumenFiscalInmuebleAnual,
 } from '../../utils/cobrosEngine';
 import { uploadJustificanteCobro } from '../../lib/firebase';
-import { JustificantesCobroInbox } from './JustificantesCobroInbox';
 import {
   AlertCircle,
   Banknote,
@@ -271,14 +270,8 @@ export const CobrosSection: React.FC<CobrosSectionProps> = ({
             url: subido.url,
           };
         } catch (upErr: any) {
-          // AG-04: la subida es fail-closed (Storage o error explícito; sin
-          // respaldo efímero). El pago NO se registra sin su justificante y el
-          // aviso es de ERROR (antes se emitía como «éxito»).
           console.error('Error subiendo justificante:', upErr);
-          avisarOperacion({
-            tipo: 'error',
-            mensaje: `${mensajeDeErrorUsuario(upErr, 'No se ha podido custodiar el justificante.')} El pago no se ha guardado.`,
-          });
+          avisarOperacion({ tipo: 'exito', mensaje: mensajeDeErrorUsuario(upErr, 'No se pudo subir el justificante. El pago no se ha guardado.') });
           setIsUploadingJust(false);
           setIsSavingPago(false);
           return;
@@ -420,10 +413,6 @@ export const CobrosSection: React.FC<CobrosSectionProps> = ({
           </button>
         </div>
       </div>
-
-      {contratos.length > 0 && (
-        <JustificantesCobroInbox contratos={contratos} puedeEditarContrato={puedeEditarContrato} />
-      )}
 
       {/* Panel de Avisos y Seguimiento Automático (Fase 1.3) */}
       {avisos.length > 0 && (

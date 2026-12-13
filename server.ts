@@ -1,68 +1,30 @@
 import express from 'express';
 import path from 'path';
 import dotenv from 'dotenv';
+import { GoogleGenAI, Type } from '@google/genai';
 
 // GAP 1 — Sistema transaccional de notificaciones (dispatcher + canales + resolver auth)
-import { DispatcherNotificaciones } from './src/notificaciones/dispatcher.js';
+import { DispatcherNotificaciones } from './src/notificaciones/dispatcher';
 import type { EnviadorCanal, RepositorioNotificaciones } from './src/notificaciones/dispatcher';
-import { CanalEmail, CanalInApp, CanalWebhook } from './src/notificaciones/canales.js';
+import { CanalEmail, CanalInApp, CanalWebhook, EmailProviderSafeMode } from './src/notificaciones/canales';
 import type { TransporteWebhook } from './src/notificaciones/canales';
-import { resolverAutorizacion, type FuentePerfilUsuario, type VerificadorToken } from './src/notificaciones/autorizacion.js';
-// FASE A (2026-10-16) — avisos que de verdad salen:
-//   · transporte de correo REAL o modo seguro explícito (nunca «ok» sin envío);
-//   · perfil veraz del usuario desde Firestore para autorizar el endpoint;
-//   · reloj diario protegido por CRON_SECRET que evalúa la regla del día 5.
-import { crearTransporteEmailDesdeEntorno, identidadDespachoDesdeEntorno } from './server/notificaciones/proveedoresEmail.js';
-import { crearFuentePerfilFirestore } from './server/notificaciones/perfilUsuarioFirestore.js';
-import { ejecutarRelojAvisos } from './server/notificaciones/relojAvisos.js';
-import { montarRutaCronAvisos } from './server/notificaciones/rutasCronAvisos.js';
-import { montarRutaPruebaSmtp } from './server/notificaciones/rutaPruebaSmtp.js';
-import { idempotenciaDeEvento } from './src/types/notificaciones.js';
-import { construirPromptAsistente, normalizarCuerpoInterpretar, parsearRespuestaModelo } from './src/experiencia/proveedorGemini.js';
-import { crearLimitadorVentana } from './src/experiencia/limites.js';
-import { crearManejadorBuscarTitulares } from './server/titularidades/manejadorBuscarTitulares.js';
-// IA · FASE 1 — núcleo de IA centralizado: autenticación por token verificado en
-// servidor, idempotencia y registro por usuario de cada operación de IA.
-// IA · FASE 2 — gobierno de uso: permisos por rol/operación, cuotas, créditos y
-// panel de administración (server/ia/gobiernoIA.ts y server/ia/adminIA.ts).
-import { clienteIA, contextoOperacionIA, crearNucleoIA, crearVerificadorGeminiReal, generateGeminiWithRetry } from './server/ia/nucleoIA.js';
-import { crearDependenciasNucleoIA } from './server/ia/configuracionIA.js';
-import { ejecutarAnalisisRespuestaAseguradora } from './server/ia/respuestaAseguradora.js';
-import { ejecutarGeneracionCorreoAseguradora } from './server/ia/correoAseguradora.js';
+import { resolverAutorizacion } from './src/notificaciones/autorizacion';
+// Auditoría de acceso a documentos (2026-09-22): id inenumerable, tipos de
+// contenido seguros, cabeceras anti-caché y almacén acotado para los documentos
+// que sirve este propio servidor (fuera del alcance de las reglas de Storage).
 import {
-  crearAsistenteIncidenciasIA,
-  crearFuenteAutorizadaInquilinoIA,
-  crearRegistroTrazasFirestoreIA,
-  normalizarPeticionAsistenteIncidenciasIA,
-  MODELO_PROVEEDOR_ASISTENTE_INCIDENCIAS,
-  type FuenteAutorizadaInquilinoIA,
-  type RegistroTrazasIncidenciasIA,
-} from './server/ia/asistenteIncidenciasInquilino.js';
-import { montarRutasAdminIA } from './server/ia/adminIA.js';
-// IA · FASE 9 — llaves de usuario (Vía 2): cada usuario registra su propia clave
-// del proveedor en el alta guiada; el servidor la custodia cifrada y el núcleo
-// la usa SOLO para sus operaciones (server/ia/llavesUsuarioIA.ts y rutasLlavesIA.ts).
-import { montarRutasLlavesIA } from './server/ia/rutasLlavesIA.js';
-// FASE 6 — seguimiento y trazabilidad de incidencias: hilo de eventos por
-// incidencia, avisos por el dispatcher canónico y estado REAL de entrega.
-import { crearServicioSeguimientoIncidencias } from './server/seguimiento/seguimientoIncidencias.js';
-import { crearNotificadorIncidencias } from './server/seguimiento/notificadorIncidencias.js';
-import { montarRutasSeguimientoIncidencias } from './server/seguimiento/rutasSeguimientoIncidencias.js';
-import { crearRepositorioNotificacionesFirestore } from './server/notificaciones/repositorioNotificacionesFirestore.js';
-import { crearServicioJustificantesCobro } from './server/cobros/justificantesCobro.js';
-import { montarRutasJustificantesCobro } from './server/cobros/rutasJustificantesCobro.js';
-import { crearServicioActualizacionRenta } from './server/actualizacionRenta/servicioActualizacionRenta.js';
-import { montarRutasActualizacionRenta } from './server/actualizacionRenta/rutasActualizacionRenta.js';
-import { crearServicioDocumentos } from './server/documentos/servicioDocumentos.js';
-import { montarRutasDocumentos } from './server/documentos/rutasDocumentos.js';
-import { crearServicioPortalPublico } from './server/portalPublico/servicioPortalPublico.js';
-import { montarRutasPortalPublico, MAX_CUERPO_PORTAL_PUBLICO } from './server/portalPublico/rutasPortalPublico.js';
-import { limitarCuerpoPublico, manejadorCuerpoDemasiadoGrande } from './server/shared/limiteCuerpo.js';
-import { proxyDeConfianza } from './server/shared/rateLimit.js';
-import { construirCapacidades } from './server/diagnostico/capacidades.js';
-import { crearLimitadorVentana as crearLimitadorCuota } from './server/shared/rateLimit.js';
-import { autorizarConsultaCatastro } from './server/catastro/autorizacionCatastro.js';
-import { montarRutasOtpActas } from './server/actas/rutasOtpActas.js';
+  AlmacenDocumentosEfimeros,
+  cabecerasDocumento,
+  decodificarBase64Documento,
+  generarIdDocumento,
+  idDeDocumentoValido,
+  nombreMostrable,
+  normalizarTipoContenido,
+} from './src/lib/documentosServidor';
+import { idempotenciaDeEvento } from './src/types/notificaciones';
+import { construirPromptAsistente, normalizarCuerpoInterpretar, parsearRespuestaModelo } from './src/experiencia/proveedorGemini';
+import { crearLimitadorVentana } from './src/experiencia/limites';
+import { crearManejadorBuscarTitulares } from './server/titularidades/manejadorBuscarTitulares';
 import type {
   ContextoAutorizacion,
   EnviarNotificacionPayload,
@@ -72,11 +34,8 @@ import type {
 dotenv.config();
 
 // ---------------------------------------------------------------------------
-// Repositorio de notificaciones. FASE 6: con credencial de servicio se usa el
-// repositorio DURADERO en Firestore (`notificaciones` + registro append-only de
-// entregas en `notificaciones_entregas`), de modo que el estado real de entrega
-// (estado, intentos, proveedor, id externo) sobrevive al proceso. Sin credencial
-// se conserva el almacén en memoria (desarrollo/tests): nunca se finge entrega.
+// Repositorio de notificaciones en memoria (producción: Firestore "notificaciones").
+// Conserva la notificación por id e idempotencyKey para anti-duplicados.
 // ---------------------------------------------------------------------------
 const notificacionesStore = new Map<string, Notificacion>();
 const notificacionesRepo: RepositorioNotificaciones = {
@@ -94,15 +53,12 @@ const notificacionesRepo: RepositorioNotificaciones = {
   },
 };
 
-// FASE A — canales configurados SOLO desde el entorno del servidor.
-// `REAL` (Resend/SendGrid con credenciales) entrega de verdad; `MODO_SEGURO` no
-// contacta con nadie y devuelve fallo controlado: `ok` sin envío es imposible.
-const transporteEmail = crearTransporteEmailDesdeEntorno();
-const emailProvider = transporteEmail.provider;
-// FASE A — identidad que firma los avisos (nombre del despacho y buzón de
-// respuesta). Se deriva de `EMAIL_FROM` / `EMAIL_DESPACHO_NOMBRE` /
-// `EMAIL_REPLY_TO`: solo texto, jamás credenciales.
-const identidadDespacho = identidadDespachoDesdeEntorno();
+// Canales configurados desde entorno. Sin proveedor real → EmailProviderSafeMode desactivado.
+const emailProvider = new EmailProviderSafeMode({
+  activo: process.env.ENABLE_EMAIL === 'true',
+  smtpUrl: process.env.SMTP_URL,
+  from: process.env.EMAIL_FROM,
+});
 
 const transporteWebhook: TransporteWebhook = {
   post: async (url, body) => {
@@ -120,27 +76,11 @@ const transporteWebhook: TransporteWebhook = {
   },
 };
 
-// FASE A — cierra el cableado del hallazgo A16-03: el endpoint de notificaciones
-// ya no resuelve la autorización con dependencias `undefined`. El token se
-// verifica contra el proyecto de la app y el perfil se resuelve en Firestore
-// (`usuarios.authUid` + `estado == 'ACTIVO'`). Sin credencial de servicio no hay
-// fuente de perfil ⇒ contexto anónimo y denegación (deny-by-default).
-const verificadorTokenNotificaciones: VerificadorToken = {
-  async verificar(token: string) {
-    const identidad = await dependenciasIA.verificarToken(token);
-    return identidad?.uid ?? null;
-  },
-};
-
-let fuentePerfilFirestore: FuentePerfilUsuario | undefined;
-
-function fuentePerfilNotificaciones(): FuentePerfilUsuario | undefined {
-  if (!dependenciasIA.firestore) return undefined;
-  return fuentePerfilFirestore ?? (fuentePerfilFirestore = crearFuentePerfilFirestore(dependenciasIA.firestore));
-}
-
 function resolverContextoDeRequest(req: express.Request): Promise<ContextoAutorizacion> {
-  return resolverAutorizacion(req.headers.authorization, verificadorTokenNotificaciones, fuentePerfilNotificaciones());
+  const authHeader = req.headers.authorization;
+  const noVerificador = undefined;
+  const noFuente = undefined;
+  return resolverAutorizacion(authHeader, noVerificador, noFuente);
 }
 
 function construirDispatcher(ctx: ContextoAutorizacion): DispatcherNotificaciones {
@@ -152,7 +92,7 @@ function construirDispatcher(ctx: ContextoAutorizacion): DispatcherNotificacione
   };
   return new DispatcherNotificaciones({
     autorizacion: ctx,
-    repositorio: notificacionesRepoDuradero ?? notificacionesRepo,
+    repositorio: notificacionesRepo,
     canales,
   });
 }
@@ -160,180 +100,165 @@ function construirDispatcher(ctx: ContextoAutorizacion): DispatcherNotificacione
 const app = express();
 const PORT = 3000;
 
-// H-05 — `req.ip` sólo toma `x-forwarded-for` si delante hay un proxy de
-// confianza (Vercel lo sobrescribe; en autohospedaje habría que declararlo con
-// TRUST_PROXY=1). Sin esto, la cuota se podía cambiar de «IP» por cabecera.
-app.set('trust proxy', proxyDeConfianza());
-
-// P0.2.3 — el límite global baja de 50 MB a 15 MB (suficiente para el base64
-// de un PDF de inspección) y las rutas públicas de escritura tienen tope PROPIO
-// de 256 KB.
-// H-04 — antes ese tope se comprobaba SÓLO con `Content-Length`, así que un
-// cuerpo `Transfer-Encoding: chunked` lo esquivaba (la auditoría lo reprodujo:
-// 413 con cabecera, 503 con chunked). Ahora las cuatro superficies públicas
-// montan un parser acotado que CUENTA los bytes del stream: el 413 llega igual
-// con o sin cabecera, y ningún otro parser puede releer el cuerpo con un tope
-// mayor (`type: () => true`).
-const PREFIJOS_PUBLICOS = ['/api/solicitud', '/api/visita', '/api/cuestionario', '/api/documentacion'];
-app.use(PREFIJOS_PUBLICOS, ...limitarCuerpoPublico(MAX_CUERPO_PORTAL_PUBLICO));
-app.use(manejadorCuerpoDemasiadoGrande());
-app.use(express.json({ limit: '15mb' }));
-app.use(express.urlencoded({ limit: '15mb', extended: true }));
+// Body parser with 50MB limit for base64 encoded documents (PDFs / Images)
+app.use(express.json({ limit: '50mb' }));
+app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
 // ---------------------------------------------------------------------------
-// ALMACÉN TEMPORAL DE DOCUMENTOS — RETIRADO (AG-04 · 2026-10-20)
-// Hasta esta fecha `/api/upload-document` guardaba el binario en la RAM de la
-// función (sin autenticación) y `/api/documents/:fileId` lo servía por URL de
-// capacidad. En Vercel cada reciclado de la función vaciaba el almacén: los
-// registros con referencia `server_*` perdían el documento con apariencia de
-// éxito. Los clientes ya no usan estas rutas (suben directamente a Firebase
-// Storage o fallan de forma explícita). Se mantienen las rutas SOLO para que
-// cualquier cliente antiguo o referencia heredada reciba un error inequívoco en
-// lugar de un 404 ambiguo: nunca se vuelve a aceptar ni servir un binario aquí.
+// Almacén EFÍMERO y ACOTADO de los documentos que sirve esta ruta. NO es
+// Firebase Storage (las reglas de Storage no aplican aquí): la única defensa es
+// un id inenumerable, tipos de contenido seguros y cabeceras anti-caché.
+// Justificación y hallazgos: src/lib/documentosServidor.ts y
+// docs/AUDITORIA-SEGURIDAD-STORAGE-DOCUMENTOS-2026-09-22.md.
+// Se conserva la semántica original: el documento ya era volátil (se perdía al
+// reiniciar el proceso) y seguía sirviéndose por URL de capacidad.
 // ---------------------------------------------------------------------------
-export const AVISO_ALMACEN_TEMPORAL_RETIRADO =
-  'El almacén temporal de documentos se retiró el 2026-10-20: ningún documento se custodia en el servidor. '
-  + 'Adjunta de nuevo el documento desde la aplicación para guardarlo de forma duradera.';
+const documentsStore = new AlmacenDocumentosEfimeros();
 
-function responderAlmacenTemporalRetirado(res: express.Response) {
-  res.setHeader('Cache-Control', 'no-store');
-  return res.status(410).json({
-    ok: false,
-    codigo: 'ALMACEN_TEMPORAL_RETIRADO',
-    error: AVISO_ALMACEN_TEMPORAL_RETIRADO,
-  });
-}
-
-app.post('/api/upload-document', (_req, res) => responderAlmacenTemporalRetirado(res));
-app.get('/api/documents/:fileId', (_req, res) => responderAlmacenTemporalRetirado(res));
-
-/**
- * Descarga el contenido de un documento custodiado en Firebase Storage a
- * partir de su URL de descarga (capability URL). Sólo admite el host oficial
- * de Storage (no es un proxy genérico) y acota el tamaño.
- */
-const HOSTS_STORAGE_FIREBASE = new Set(['firebasestorage.googleapis.com', 'storage.googleapis.com']);
-const MAX_BYTES_DOCUMENTO_ANALISIS = 15 * 1024 * 1024;
-
-export function esUrlDescargaStorageFirebase(url: unknown): boolean {
-  if (typeof url !== 'string') return false;
+// Endpoint to upload and store documents reliably
+app.post('/api/upload-document', async (req, res) => {
   try {
-    const u = new URL(url);
-    return u.protocol === 'https:' && HOSTS_STORAGE_FIREBASE.has(u.hostname);
-  } catch {
-    return false;
+    const { fileBase64, filename, mimeType, itemId, solicitudId } = req.body;
+
+    // S-4: nada de `Buffer.from` a ciegas sobre una cadena arbitraria ni de
+    // reservar memoria sin límite: se valida la forma y el tamaño primero.
+    const decodificado = decodificarBase64Documento(fileBase64);
+    if (!decodificado.ok) {
+      return res.status(400).json({ error: decodificado.error || 'Documento no válido' });
+    }
+    const buffer = decodificado.buffer as Buffer;
+    // S-1: el Content-Type declarado por el cliente no se sirve tal cual.
+    const { tipo, permitirInline } = normalizarTipoContenido(mimeType, filename);
+    const safeFilename = nombreMostrable(filename || (tipo === 'application/pdf' ? 'documento.pdf' : 'documento'));
+
+    // S-3: 128 bits criptográficos en lugar de fecha + Math.random(): un id
+    //      basado en el reloj y en un generador predecible era enumerable a fuerza bruto.
+    const fileId = generarIdDocumento();
+
+    const guardado = documentsStore.set(fileId, {
+      buffer,
+      mimeType: tipo,
+      filename: safeFilename,
+      uploadedAt: new Date().toISOString(),
+      permitirInline,
+      bytes: buffer.length,
+    });
+    if (!guardado.ok) {
+      // El cliente degrada con elegancia: intenta Firebase Storage y si no, vista local.
+      return res
+        .status(503)
+        .json({ error: `Almacén de documentos no disponible (${guardado.motivo}). Reintenta en unos minutos.` });
+    }
+
+    const fileUrl = `/api/documents/${fileId}`;
+
+    return res.json({
+      success: true,
+      fileId,
+      url: fileUrl,
+      downloadURL: fileUrl,
+      storagePath: `server_${fileId}`,
+      filename: safeFilename,
+      mimeType: tipo,
+      size: buffer.length,
+    });
+  } catch (err: any) {
+    console.error('Error saving document in /api/upload-document:', err);
+    return res.status(500).json({ error: 'Error procesando el documento.' });
+  }
+});
+
+// Endpoint to retrieve and display stored documents.
+// Documentación PRIVADA: se sirve a quien posee la URL de capacidad, nunca a
+// cachés compartidos (S-2) y nunca con un tipo que el navegador pueda ejecutar
+// desde el origen de la aplicación (S-1).
+app.get('/api/documents/:fileId', (req, res) => {
+  const { fileId } = req.params;
+  // S-3bis: forma estricta del identificador (sondeos y rutas arbitrarias → 404).
+  if (!idDeDocumentoValido(fileId)) {
+    return res.status(404).send('Documento no encontrado.');
+  }
+  const item = documentsStore.get(fileId);
+  if (!item) {
+    return res.status(404).send('Documento no encontrado o sesión expirada.');
+  }
+
+  const cabeceras = cabecerasDocumento(item.mimeType, item.permitirInline === true, item.filename);
+  for (const [cabecera, valor] of Object.entries(cabeceras)) {
+    res.setHeader(cabecera, valor);
+  }
+  res.send(item.buffer);
+});
+
+// Initialize Gemini client on server
+const getGeminiClient = () => {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    return null;
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+};
+
+// Helper function to call Gemini with retry for transient errors (503 High Demand, 429 Rate Limit)
+async function generateGeminiWithRetry(ai: any, params: any, maxRetries = 1) {
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await ai.models.generateContent(params);
+    } catch (err: any) {
+      const errStr = String(err?.message || err);
+      const isTransient =
+        err?.status === 503 ||
+        err?.code === 503 ||
+        err?.status === 429 ||
+        err?.code === 429 ||
+        errStr.includes('503') ||
+        errStr.includes('429') ||
+        errStr.includes('UNAVAILABLE') ||
+        errStr.includes('high demand') ||
+        errStr.includes('RESOURCE_EXHAUSTED');
+
+      if (isTransient && attempt < maxRetries) {
+        // Short pause before retrying
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        continue;
+      }
+      throw err;
+    }
   }
 }
-
-async function descargarDocumentoCustodiado(url: string): Promise<{ base64: string; mimeType: string } | null> {
-  if (!esUrlDescargaStorageFirebase(url)) return null;
-  const resp = await fetch(url);
-  if (!resp.ok) return null;
-  const declarado = Number(resp.headers.get('content-length') || 0);
-  if (declarado > MAX_BYTES_DOCUMENTO_ANALISIS) return null;
-  const arrayBuf = await resp.arrayBuffer();
-  if (arrayBuf.byteLength > MAX_BYTES_DOCUMENTO_ANALISIS) return null;
-  const mimeType = (resp.headers.get('content-type') || 'application/octet-stream').split(';')[0].trim();
-  return { base64: Buffer.from(arrayBuf).toString('base64'), mimeType };
-}
-
-// ---------------------------------------------------------------------------
-// IA · FASE 1 — NÚCLEO DE IA CENTRALIZADO (server/ia/nucleoIA.ts)
-// Todos los endpoints de IA del catálogo (src/ia/catalogoOperacionesIA.ts) se
-// montan con `nucleoIA.operacion('<ID>')`: exige usuario autenticado (ID token
-// verificado en servidor), clave de idempotencia (duplicados → 409 sin
-// re-ejecutar) y registra cada operación por usuario en `ia_operaciones` antes de
-// responder. El cliente del proveedor se obtiene SOLO con `clienteIA(res)`,
-// instrumentado por petición (sustituye a la antigua función local que creaba el
-// cliente de Gemini); `generateGeminiWithRetry` se ha trasladado sin cambios al núcleo.
-// ---------------------------------------------------------------------------
-const dependenciasIA = crearDependenciasNucleoIA();
-const nucleoIA = crearNucleoIA(dependenciasIA);
-
-// IA · FASE 5 — el asistente de incidencias del inquilino lee contrato, inmueble
-// e incidencia con la MISMA credencial de servicio (REST, sólo lectura) y deja
-// una traza mínima por operación. Sin credencial no hay fuente autorizada: la
-// ruta responde 503 y nunca analiza datos del cliente.
-const fuenteIncidenciasIA: FuenteAutorizadaInquilinoIA | null = dependenciasIA.firestore
-  ? crearFuenteAutorizadaInquilinoIA(dependenciasIA.firestore)
-  : null;
-const trazasIncidenciasIA: RegistroTrazasIncidenciasIA | null = dependenciasIA.firestore
-  ? crearRegistroTrazasFirestoreIA(dependenciasIA.firestore)
-  : null;
-
-// FASE 6 — con credencial de servicio las notificaciones se persisten en
-// Firestore (documento canónico + registro de entregas). Sin credencial se
-// mantiene el almacén en memoria: el dispatcher y su deny-by-default no cambian.
-const notificacionesRepoDuradero: RepositorioNotificaciones | null = dependenciasIA.firestore
-  ? crearRepositorioNotificacionesFirestore(dependenciasIA.firestore)
-  : null;
-
-const servicioSeguimientoIncidencias = dependenciasIA.firestore
-  ? crearServicioSeguimientoIncidencias({
-      puerto: dependenciasIA.firestore,
-      notificar: crearNotificadorIncidencias({
-        crearDispatcher: construirDispatcher,
-        ...(process.env.SEGUIMIENTO_ADMIN_USUARIO_ID
-          ? { usuarioIdAdministracion: process.env.SEGUIMIENTO_ADMIN_USUARIO_ID }
-          : {}),
-      }),
-    })
-  : null;
-
-// P2 — custodia de justificantes y auditoría durables; si falta Firestore o
-// Storage/IAM no se instala un backend en memoria ni se finge la persistencia.
-const servicioJustificantesCobro = dependenciasIA.firestore && dependenciasIA.storage
-  ? crearServicioJustificantesCobro({ puerto: dependenciasIA.firestore, almacen: dependenciasIA.storage })
-  : null;
-
-// AG-03.2 — custodia documental autorizada en servidor contra la base Firestore
-// con nombre (las reglas de Storage no pueden leerla). Sin Firestore o Storage/IAM
-// las rutas responden 503: ningún documento se acepta en memoria ni se finge.
-const servicioDocumentos = dependenciasIA.firestore && dependenciasIA.storage
-  ? crearServicioDocumentos({ puerto: dependenciasIA.firestore, almacen: dependenciasIA.storage })
-  : null;
-
-// AG-02 — portales públicos por token (visita, cuestionario, documentación).
-// La autorización es el token del enlace, resuelto contra la base Firestore con
-// nombre con la credencial de servicio. Sin Firestore las rutas responden 503.
-const servicioPortalPublico = dependenciasIA.firestore
-  ? crearServicioPortalPublico({ puerto: dependenciasIA.firestore })
-  : null;
-
-// P4 · preview + confirmación explícita del actor autorizado. Las mutaciones se
-// escriben en un commit Firestore atómico, idempotente y append-only en colecciones
-// propias; el aviso queda PENDIENTE_ENVIO. No se conecta al cron ni a transportes,
-// no se modifica el contrato ni recibos/cobros históricos y no hay fallback en memoria.
-const servicioActualizacionRenta = dependenciasIA.firestore
-  ? crearServicioActualizacionRenta({ puerto: dependenciasIA.firestore })
-  : null;
-
-app.post('/api/analizar-documento', nucleoIA.operacion('ANALIZAR_DOCUMENTO'), async (req, res) => {
+app.post('/api/analizar-documento', async (req, res) => {
   try {
     const { documentBase64, documentUrl, mimeType, filename, tipoHint, candidatoManualData } = req.body;
 
     let rawBase64 = '';
     let docMime = mimeType || 'application/pdf';
 
-    const referenciaAlmacenRetirado = (valor: unknown) =>
-      typeof valor === 'string' && valor.startsWith('/api/documents/');
-
-    if (referenciaAlmacenRetirado(documentUrl) || referenciaAlmacenRetirado(documentBase64)) {
-      // AG-04: la referencia apunta al almacén temporal retirado; el binario no existe.
-      return res.status(410).json({ codigo: 'ALMACEN_TEMPORAL_RETIRADO', error: AVISO_ALMACEN_TEMPORAL_RETIRADO });
-    }
-
-    if (documentBase64 && typeof documentBase64 === 'string' && !documentBase64.startsWith('http')) {
+    // Check if document was uploaded via /api/documents/:fileId
+    if (documentUrl && documentUrl.startsWith('/api/documents/')) {
+      const fileId = documentUrl.replace('/api/documents/', '');
+      const stored = documentsStore.get(fileId);
+      if (stored) {
+        rawBase64 = stored.buffer.toString('base64');
+        docMime = stored.mimeType || docMime;
+      }
+    } else if (documentBase64 && documentBase64.startsWith('/api/documents/')) {
+      const fileId = documentBase64.replace('/api/documents/', '');
+      const stored = documentsStore.get(fileId);
+      if (stored) {
+        rawBase64 = stored.buffer.toString('base64');
+        docMime = stored.mimeType || docMime;
+      }
+    } else if (documentBase64) {
       rawBase64 = documentBase64;
       if (documentBase64.includes(';base64,')) {
         rawBase64 = documentBase64.split(';base64,')[1];
-      }
-    } else if (esUrlDescargaStorageFirebase(documentUrl)) {
-      // Documento custodiado en Firebase Storage: se descarga por su URL de descarga.
-      const descargado = await descargarDocumentoCustodiado(documentUrl);
-      if (descargado) {
-        rawBase64 = descargado.base64;
-        if (!mimeType) docMime = descargado.mimeType;
       }
     }
 
@@ -341,7 +266,7 @@ app.post('/api/analizar-documento', nucleoIA.operacion('ANALIZAR_DOCUMENTO'), as
       return res.status(400).json({ error: 'No se proporcionó el contenido del documento.' });
     }
 
-    const ai = clienteIA(res);
+    const ai = getGeminiClient();
 
     if (!ai) {
       // Fallback simulated response if no API key is set yet
@@ -693,7 +618,7 @@ function generateFallbackAnalysis(filename: string, mimeType: string, tipoHint?:
 // ======================================================================
 
 // Generar borrador de correo formal para solicitud a aseguradora con código de seguimiento único
-app.post('/api/generar-correo-aseguradora', nucleoIA.operacion('GENERAR_CORREO_ASEGURADORA'), async (req, res) => {
+app.post('/api/generar-correo-aseguradora', async (req, res) => {
   try {
     const { solicitudSeguro, aseguradora } = req.body;
 
@@ -701,7 +626,7 @@ app.post('/api/generar-correo-aseguradora', nucleoIA.operacion('GENERAR_CORREO_A
       return res.status(400).json({ error: 'Faltan datos de la solicitud o de la aseguradora.' });
     }
 
-    const ai = clienteIA(res);
+    const ai = getGeminiClient();
     const referencia = solicitudSeguro.referenciaUnica || `REF-IMPAGO-${Date.now().toString().slice(-6)}`;
     const titular = solicitudSeguro.titular1;
     const titular2 = solicitudSeguro.titular2;
@@ -759,7 +684,9 @@ Quedamos a la espera de su resolución y dictamen formal de asegurabilidad. Roga
 Atentamente,
 Administración de Alquileres / Propiedad`;
 
-    const prompt = `Genera un correo formal para tramitación de seguro de impago de alquiler a la aseguradora ${aseguradora.nombre}.
+    if (ai) {
+      try {
+        const prompt = `Genera un correo formal para tramitación de seguro de impago de alquiler a la aseguradora ${aseguradora.nombre}.
 Requisitos obligatorios:
 1. Asunto: debe incluir estrictamente "[${referencia}] Candidato ${numCandidato} - ${solicitudSeguro.inmuebleNombre || direccionCompleta}".
 2. En el cuerpo del correo DEBE incluirse de forma destacada:
@@ -779,29 +706,24 @@ Devuelve ÚNICAMENTE un JSON con:
   "cuerpo": "..."
 }`;
 
-    const generacion = await ejecutarGeneracionCorreoAseguradora(
-      ai,
-      {
-        model: 'gemini-3.7-flash',
-        contents: { parts: [{ text: prompt }] },
-        config: { responseMimeType: 'application/json' },
-      },
-      (cliente, parametros) => generateGeminiWithRetry(cliente, parametros),
-    );
+        const resp = await generateGeminiWithRetry(ai, {
+          model: 'gemini-3.7-flash',
+          contents: { parts: [{ text: prompt }] },
+          config: { responseMimeType: 'application/json' },
+        });
 
-    if (generacion.ok === true) {
-      // Procedencia explícita: el texto lo ha redactado el proveedor de IA.
-      return res.json({ ...generacion.datos, generadoConIA: true });
+        const parsed = JSON.parse(resp?.text || '{}');
+        if (parsed.asunto && parsed.cuerpo) {
+          return res.json(parsed);
+        }
+      } catch (aiErr) {
+        console.warn('Aviso generando correo con Gemini, usando plantilla estándar:', aiErr);
+      }
     }
 
-    // Plantilla determinista del ERP, declarada como tal: nunca se presenta
-    // como una redacción de la IA ni como contenido de la aseguradora.
-    console.warn('Borrador de correo sin IA, usando plantilla estándar:', generacion.codigo);
     return res.json({
       asunto: asuntoDefault,
       cuerpo: cuerpoDefault,
-      generadoConIA: false,
-      motivoGeneracionSinIA: generacion.codigo,
     });
   } catch (err: any) {
     console.error('Error en /api/generar-correo-aseguradora:', err);
@@ -810,15 +732,48 @@ Devuelve ÚNICAMENTE un JSON con:
 });
 
 // Analizar la respuesta por correo recibida de una aseguradora mediante Gemini
-app.post('/api/analizar-respuesta-aseguradora', nucleoIA.operacion('ANALIZAR_RESPUESTA_ASEGURADORA'), async (req, res) => {
+app.post('/api/analizar-respuesta-aseguradora', async (req, res) => {
   try {
-    const { emailTexto, emailAsunto, aseguradoraNombre, rentaMensual } = req.body ?? {};
+    const { emailTexto, emailAsunto, aseguradoraNombre, rentaMensual } = req.body;
 
-    if (typeof emailTexto !== 'string' || !emailTexto.trim()) {
+    if (!emailTexto) {
       return res.status(400).json({ error: 'No se proporcionó el texto de la respuesta de la aseguradora.' });
     }
 
-    const ai = clienteIA(res);
+    const ai = getGeminiClient();
+
+    if (!ai) {
+      // Fallback response simulator
+      const lower = emailTexto.toLowerCase();
+      let dictamen = 'FAVORABLE';
+      let dictamenTexto = 'Operación Aprobada / Favorable';
+      let score = 95;
+
+      if (lower.includes('denegad') || lower.includes('rechazad') || lower.includes('no viable') || lower.includes('desfavorable')) {
+        dictamen = 'DESFAVORABLE';
+        dictamenTexto = 'Operación No Aceptada / Desfavorable';
+        score = 25;
+      } else if (lower.includes('condicion') || lower.includes('aval') || lower.includes('garantía extra')) {
+        dictamen = 'FAVORABLE_CONDICIONADO';
+        dictamenTexto = 'Aprobado Condicionado a Aval / Documentación';
+        score = 70;
+      } else if (lower.includes('falta') || lower.includes('requiere') || lower.includes('aportar') || lower.includes('solicitamos')) {
+        dictamen = 'DOCUMENTACION_REQUERIDA';
+        dictamenTexto = 'Documentación Adicional Requerida';
+        score = 60;
+      }
+
+      return res.json({
+        dictamen,
+        dictamenTexto,
+        importeMaximoAsegurable: rentaMensual || 1200,
+        condiciones: ['Póliza estándar de 12 meses de impago', 'Franquicia 0 meses', 'Defensa jurídica hasta 3.000 €'],
+        documentosRequeridos: dictamen === 'DOCUMENTACION_REQUERIDA' ? ['Última nómina actualizada', 'Vida laboral completa'] : [],
+        resumenEjecutivo: `La aseguradora ${aseguradoraNombre || 'consultada'} ha emitido dictamen ${dictamen}. ${dictamenTexto}.`,
+        requiereAtencionPropietario: dictamen !== 'FAVORABLE',
+      });
+    }
+
     const promptText = `
 Eres un analista de seguros de impago de alquiler en España.
 Tu tarea es analizar el correo de respuesta recibido de la aseguradora (${aseguradoraNombre || 'Aseguradora'}) y extraer los datos estructurados.
@@ -856,42 +811,31 @@ Responde ÚNICAMENTE en JSON válido con este formato:
 }
 `;
 
-    const resultado = await ejecutarAnalisisRespuestaAseguradora(
-      ai,
-      {
-        model: 'gemini-3.7-flash',
-        contents: { parts: [{ text: promptText }] },
-        config: { responseMimeType: 'application/json' },
-      },
-      (cliente, parametros) => generateGeminiWithRetry(cliente, parametros),
-    );
-
-    if (resultado.ok === false) {
-      console.warn('Análisis de respuesta de aseguradora no completado:', resultado.codigo);
-      return res.status(resultado.status).json({ error: resultado.error, codigo: resultado.codigo });
-    }
-    return res.json(resultado.datos);
-  } catch (err: unknown) {
-    console.error('Error analizando respuesta de aseguradora:', err);
-    return res.status(502).json({
-      error: 'No se pudo obtener ni validar un dictamen de aseguradora.',
-      codigo: 'RESPUESTA_IA_INVALIDA',
+    const response = await generateGeminiWithRetry(ai, {
+      model: 'gemini-3.7-flash',
+      contents: { parts: [{ text: promptText }] },
+      config: { responseMimeType: 'application/json' },
     });
+
+    const parsed = JSON.parse(response?.text || '{}');
+    return res.json(parsed);
+  } catch (err: any) {
+    console.error('Error analizando respuesta de aseguradora:', err);
+    return res.status(500).json({ error: 'Error analizando respuesta de la aseguradora.' });
   }
 });
 
 // ---------------------------------------------------------------------------
 // CAPA TRANSVERSAL §6 — FASE 4 · Asistente: interpretación de intención con Gemini.
-// Reutiliza el cliente y el modelo canónicos (clienteIA del núcleo / gemini-3.7-flash).
+// Reutiliza el cliente y el modelo canónicos (getGeminiClient / gemini-3.7-flash).
 // El servidor NO conoce permisos ni ejecuta nada: recibe la lista de capacidades YA
 // filtradas por el cliente y devuelve una propuesta que el cliente valida
 // deterministamente (validarResolucionIA). Sin clave → { disponible: false } y el
-// cliente usa el resolutor local. El manejador no escribe en Firestore; el núcleo
-// de IA (Fase 1) registra los metadatos de la operación por usuario.
+// cliente usa el resolutor local. Sin escrituras en Firestore ni auditoría.
 // ---------------------------------------------------------------------------
 const MODELO_ASISTENTE = 'gemini-3.7-flash';
 const limiteAsistente = crearLimitadorVentana(30, 60_000);
-app.post('/api/asistente/interpretar', nucleoIA.operacion('ASISTENTE_INTERPRETAR'), async (req, res) => {
+app.post('/api/asistente/interpretar', async (req, res) => {
   try {
     const limite = limiteAsistente.consumir(req.ip || req.socket.remoteAddress || 'desconocido');
     if (!limite.permitido) {
@@ -900,7 +844,7 @@ app.post('/api/asistente/interpretar', nucleoIA.operacion('ASISTENTE_INTERPRETAR
     }
     const cuerpo = normalizarCuerpoInterpretar(req.body);
     if (!cuerpo) return res.status(400).json({ disponible: true, error: 'Petición inválida o demasiado grande.' });
-    const ai = clienteIA(res);
+    const ai = getGeminiClient();
     if (!ai) {
       return res.json({ disponible: false, proveedor: 'gemini', modelo: MODELO_ASISTENTE });
     }
@@ -929,84 +873,8 @@ app.post('/api/asistente/interpretar', nucleoIA.operacion('ASISTENTE_INTERPRETAR
   }
 });
 
-// ---------------------------------------------------------------------------
-// IA · FASE 5 — ASISTENTE DE INCIDENCIAS PARA INQUILINOS.
-// Diagnóstico guiado con contrato autorizado. La identidad (uid) y el id de
-// operación salen del núcleo; contrato, inmueble, propietario e incidencia se
-// resuelven en servidor desde las fuentes autorizadas (nunca del cuerpo de la
-// petición). La respuesta distingue hipótesis técnica, interpretación
-// contractual y decisión económica, explica la incertidumbre y sólo sugiere la
-// derivación: no atribuye responsabilidad, no crea cargos ni obligaciones.
-// ---------------------------------------------------------------------------
-const MENSAJES_RECHAZO_INCIDENCIAS: Record<string, string> = {
-  PERFIL_INQUILINO_REQUERIDO: 'Este asistente es exclusivo del portal del inquilino.',
-  PERFIL_NO_ACTIVO: 'Tu cuenta no está activa: no se puede analizar la incidencia.',
-  SIN_CONTRATO_AUTORIZADO: 'No hay ningún contrato vigente vinculado a tu cuenta.',
-  CONTRATO_NO_AUTORIZADO: 'El contrato indicado no está vinculado a tu cuenta.',
-  INCIDENCIA_NO_AUTORIZADA: 'La incidencia indicada no pertenece a tus contratos.',
-  PETICION_INVALIDA: 'Falta la descripción de la incidencia o no es válida.',
-  FUENTE_NO_DISPONIBLE: 'No se han podido leer tus datos autorizados, así que no se ha analizado nada.',
-};
-
-app.post('/api/asistente/incidencias-inquilino', nucleoIA.operacion('ASISTENTE_INCIDENCIAS_INQUILINO'), async (req, res) => {
-  try {
-    const contexto = contextoOperacionIA(res);
-    if (!contexto) {
-      return res.status(500).json({ error: 'Operación de IA sin contexto de núcleo.', codigo: 'ERROR_NUCLEO_IA' });
-    }
-    if (!fuenteIncidenciasIA) {
-      return res.status(503).json({ error: MENSAJES_RECHAZO_INCIDENCIAS.FUENTE_NO_DISPONIBLE, codigo: 'FUENTE_NO_DISPONIBLE' });
-    }
-    const ai = clienteIA(res);
-    const consultarProveedor = async (prompt: string): Promise<unknown | null> => {
-      if (!ai) return null;
-      const respuesta = await generateGeminiWithRetry(ai, {
-        model: MODELO_PROVEEDOR_ASISTENTE_INCIDENCIAS,
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: 'application/json', temperature: 0.2 },
-      });
-      const texto = typeof respuesta?.text === 'string' ? respuesta.text.trim() : '';
-      if (!texto) return null;
-      try {
-        return JSON.parse(texto) as unknown;
-      } catch {
-        return null;
-      }
-    };
-    const asistente = crearAsistenteIncidenciasIA({ fuente: fuenteIncidenciasIA, traza: trazasIncidenciasIA });
-    const resultado = await asistente.diagnosticar({
-      uid: contexto.uid,
-      operacionId: contexto.operacionId,
-      peticion: normalizarPeticionAsistenteIncidenciasIA(req.body),
-      consultarProveedor,
-    });
-    if (resultado.estado === 'RECHAZADO') {
-      return res.status(resultado.codigoHttp).json({
-        error: MENSAJES_RECHAZO_INCIDENCIAS[resultado.codigo] ?? 'Operación no autorizada.',
-        codigo: resultado.codigo,
-      });
-    }
-    return res.json({
-      success: true,
-      diagnostico: resultado.diagnostico,
-      origenRespuesta: resultado.origenRespuesta,
-      avisos: resultado.avisos,
-      // Alcance resuelto en servidor (identificadores, no datos sensibles): permite
-      // al portal mostrar sobre qué contrato/inmueble se ha analizado.
-      alcance: {
-        contratoId: resultado.contexto.contratoId,
-        inmuebleId: resultado.contexto.inmueble.id,
-        incidenciaId: resultado.contexto.incidencia?.id ?? null,
-      },
-    });
-  } catch (err) {
-    console.error('Error en el asistente de incidencias del inquilino:', err);
-    return res.status(502).json({ error: 'El asistente no ha podido completar el análisis.', codigo: 'PROVEEDOR_ERROR' });
-  }
-});
-
 // API Endpoint for Questionnaire Incident Analysis with Gemini
-app.post('/api/analizar-cuestionario', nucleoIA.operacion('ANALIZAR_CUESTIONARIO'), async (req, res) => {
+app.post('/api/analizar-cuestionario', async (req, res) => {
   try {
     const { candidatoNombre, respuestas, informacionAdicional } = req.body;
 
@@ -1014,7 +882,7 @@ app.post('/api/analizar-cuestionario', nucleoIA.operacion('ANALIZAR_CUESTIONARIO
       return res.status(400).json({ error: 'No se proporcionaron las respuestas del cuestionario.' });
     }
 
-    const ai = clienteIA(res);
+    const ai = getGeminiClient();
 
     if (!ai) {
       console.log('No GEMINI_API_KEY available, returning fallback questionnaire analysis.');
@@ -1301,7 +1169,7 @@ function generateFallbackQuestionnaireAnalysis(candidatoNombre: string, respuest
 }
 
 // Endpoint para redactar cláusulas de contrato con IA jurídica especializada en LAU
-app.post('/api/redactar-clausula', nucleoIA.operacion('REDACTAR_CLAUSULA'), async (req, res) => {
+app.post('/api/redactar-clausula', async (req, res) => {
   try {
     const { promptUsuario, tipoInmueble, renta, categoriaDeseada, contextoInmueble } = req.body;
 
@@ -1309,7 +1177,7 @@ app.post('/api/redactar-clausula', nucleoIA.operacion('REDACTAR_CLAUSULA'), asyn
       return res.status(400).json({ error: 'Debe proporcionar una descripción o petición para la cláusula.' });
     }
 
-    const ai = clienteIA(res);
+    const ai = getGeminiClient();
 
     if (!ai) {
       console.log('No GEMINI_API_KEY available, usando generador jurídico experto de respaldo.');
@@ -1547,9 +1415,11 @@ async function resolverImagenFoto(item: any): Promise<{ data: string; mimeType: 
     if (b64.includes(';base64,')) b64 = b64.split(';base64,')[1];
     if (b64) return { data: b64, mimeType: item.mimeType || 'image/jpeg' };
   }
-  // 2) Referencia al almacén temporal retirado (AG-04): el binario no existe.
+  // 2) Documento servido por esta misma función (almacén en memoria)
   const url: string = item?.imageUrl || '';
   if (url.startsWith('/api/documents/')) {
+    const stored = documentsStore.get(url.replace('/api/documents/', ''));
+    if (stored) return { data: stored.buffer.toString('base64'), mimeType: stored.mimeType };
     return null;
   }
   // 3) URL remota (p. ej. downloadURL firmada de Firebase Storage). El
@@ -1570,7 +1440,7 @@ async function resolverImagenFoto(item: any): Promise<{ data: string; mimeType: 
   return null;
 }
 
-app.post('/api/analizar-inspeccion', nucleoIA.operacion('ANALIZAR_INSPECCION'), async (req, res) => {
+app.post('/api/analizar-inspeccion', async (req, res) => {
   try {
     const fotos: any[] = Array.isArray(req.body?.fotos) ? req.body.fotos : [];
     const contexto = req.body?.contexto || {};
@@ -1578,7 +1448,7 @@ app.post('/api/analizar-inspeccion', nucleoIA.operacion('ANALIZAR_INSPECCION'), 
       return res.status(400).json({ error: 'No se proporcionaron fotografías para analizar.' });
     }
     const lote = fotos.slice(0, MAX_FOTOS_POR_LOTE_INSPECCION);
-    const ai = clienteIA(res);
+    const ai = getGeminiClient();
 
     const promptBase = (estancia: string) => {
       const nombre = ESTANCIA_NOMBRE[estancia] || ESTANCIA_NOMBRE.otro;
@@ -1843,7 +1713,7 @@ function normalizarMejoraIA(m: any) {
   };
 }
 
-app.post('/api/proponer-mejoras', nucleoIA.operacion('PROPONER_MEJORAS'), async (req, res) => {
+app.post('/api/proponer-mejoras', async (req, res) => {
   try {
     const { rentaAnterior, destino, ciudad, codigoPostal, fotos, sugerencias } = req.body || {};
 
@@ -1870,7 +1740,7 @@ app.post('/api/proponer-mejoras', nucleoIA.operacion('PROPONER_MEJORAS'), async 
       extraSug,
     ].join('\n');
 
-    const ai = clienteIA(res);
+    const ai = getGeminiClient();
     if (!ai) {
       console.log('No GEMINI_API_KEY: catálogo heurístico de mejoras.');
       return res.json({ mejoras: generarMejorasHeuristicas(textoHeuristico), motorGlobal: 'heuristico' });
@@ -1956,11 +1826,11 @@ const num = (v: any) => {
   return Number.isFinite(n) && n >= 0 ? Math.round(n) : undefined;
 };
 
-app.post('/api/estimar-pricing', nucleoIA.operacion('ESTIMAR_PRICING'), async (req, res) => {
+app.post('/api/estimar-pricing', async (req, res) => {
   try {
     const b = req.body || {};
     const base = b.base || {};
-    const ai = clienteIA(res);
+    const ai = getGeminiClient();
 
     if (!ai) {
       console.log('No GEMINI_API_KEY: pricing = base de calculadora.');
@@ -2156,10 +2026,10 @@ function kitHeuristico(b: any) {
   };
 }
 
-app.post('/api/generar-kit-publicacion', nucleoIA.operacion('GENERAR_KIT_PUBLICACION'), async (req, res) => {
+app.post('/api/generar-kit-publicacion', async (req, res) => {
   try {
     const b = req.body || {};
-    const ai = clienteIA(res);
+    const ai = getGeminiClient();
     const heuristico = kitHeuristico(b);
 
     if (!ai) {
@@ -2234,28 +2104,7 @@ Responde SOLO con JSON válido:
 
 const unwrapOvc = (v: any): any => (Array.isArray(v) ? v[0] : v);
 
-const limitadorCatastro = crearLimitadorCuota({ limite: 20, ventanaMs: 60_000 });
-
 app.post('/api/catastro/consultar', async (req, res) => {
-  // P0.2.4: sesión verificada + cuota. Sin esto cualquiera podía usar el
-  // servidor como proxy abierto contra la sede del Catastro.
-  const autorizacion = await autorizarConsultaCatastro(req, {
-    verificarToken: (token) => dependenciasIA.verificarToken(token),
-    limitador: limitadorCatastro,
-  });
-  if (!autorizacion.ok) {
-    const denegado = autorizacion as {
-      ok: false; status: 401 | 429; codigo: string; error: string; reintentarEnSegundos?: number;
-    };
-    if (denegado.reintentarEnSegundos) {
-      res.setHeader('Retry-After', String(denegado.reintentarEnSegundos));
-    }
-    return res.status(denegado.status).json({
-      ok: false,
-      codigo: denegado.codigo,
-      error: denegado.error,
-    });
-  }
   try {
     const ref = String(req.body?.referenciaCatastral || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
     if (ref.length < 14) {
@@ -2659,7 +2508,7 @@ function generateFallbackAnalisisIncidencia(
   });
 }
 
-app.post('/api/analizar-incidencia-ia', nucleoIA.operacion('ANALIZAR_INCIDENCIA'), async (req, res) => {
+app.post('/api/analizar-incidencia-ia', async (req, res) => {
   try {
     const entrada = parsearEntradaAnalisisIncidencia(req.body);
     if (!entrada) {
@@ -2668,7 +2517,7 @@ app.post('/api/analizar-incidencia-ia', nucleoIA.operacion('ANALIZAR_INCIDENCIA'
 
     const { titulo, descripcion, categoria, prioridad, inmuebleDireccion, contratoContexto, polizas } = entrada;
 
-    const ai = clienteIA(res);
+    const ai = getGeminiClient();
 
     if (!ai) {
       console.log('No GEMINI_API_KEY available, usando generador pericial de respaldo para incidencia.');
@@ -2764,115 +2613,8 @@ Responde ÚNICAMENTE en formato JSON con la siguiente estructura:
 app.post('/api/titulares/buscar', crearManejadorBuscarTitulares());
 
 // Health check endpoint
-// P0.1 — además del estado histórico se publica un mapa de CAPACIDADES con
-// vocabulario cerrado (OK / NO_CONFIGURADO / SIMULACION / BLOQUEADO) para que
-// `npm run doctor` pueda distinguir un despliegue real de uno simulado. Nunca
-// se publican credenciales ni valores de secretos, solo su presencia.
 app.get('/api/health', (req, res) => {
-  // FASE A — estado del transporte de avisos y del reloj, SIN secretos: el modo
-  // (`REAL` / `MODO_SEGURO`) es lo único que se publica, jamás credenciales.
-  const estadoIA = nucleoIA.estado();
-  res.json({
-    status: 'ok',
-    esquemaDiagnostico: 1,
-    geminiKeyConfigured: !!process.env.GEMINI_API_KEY,
-    ia: estadoIA,
-    notificaciones: {
-      email: { modo: transporteEmail.modo, proveedor: transporteEmail.proveedor },
-      cron: { configurado: Boolean(process.env.CRON_SECRET?.trim()) },
-    },
-    configuracion: {
-      entorno: process.env.NODE_ENV || 'development',
-      master: { overrideConfigurado: Boolean(process.env.MASTER_ADMIN_EMAIL?.trim()) },
-    },
-    capacidades: construirCapacidades({
-      // H-13: derivada de la configuración real, no de una constante.
-      autenticacion: Boolean(dependenciasIA.configuracion.proyectoId)
-        && !dependenciasIA.configuracion.errorConfiguracion,
-      firestore: Boolean(dependenciasIA.firestore),
-      storage: Boolean(dependenciasIA.storage),
-      registroIA: estadoIA.registro,
-      llavesIA: String(estadoIA.llaves),
-      bloqueoComercialIA: estadoIA.bloqueoComercial === 'APROBACION_PENDIENTE',
-      claveModeloServidor: Boolean(process.env.GEMINI_API_KEY),
-      modoEmail: transporteEmail.modo,
-      cron: Boolean(process.env.CRON_SECRET?.trim()),
-      notificacionesDuraderas: notificacionesRepoDuradero !== null,
-      portalesPublicos: servicioPortalPublico !== null,
-      justificantesCobro: servicioJustificantesCobro !== null,
-      actualizacionRenta: servicioActualizacionRenta !== null,
-      seguimientoIncidencias: servicioSeguimientoIncidencias !== null,
-      documentos: servicioDocumentos !== null,
-    }),
-  });
-});
-
-// ---------------------------------------------------------------------------
-// IA · FASE 2 — PANEL DE ADMINISTRACIÓN DEL GOBIERNO DE USO (server/ia/adminIA.ts)
-// Consulta de política, consumo por usuario y bloqueos; acciones explícitas de
-// administrador (bloqueo/desbloqueo y movimiento de saldo con importe explícito).
-// Autorización SIEMPRE en servidor: token verificado + perfil veraz ADMINISTRADOR.
-// ---------------------------------------------------------------------------
-// FASE 6 — seguimiento de incidencias (autorizado en servidor): lectura de la
-// evolución y sincronización observada. No es una operación de IA: no consume
-// cuotas ni créditos, pero exige token verificado y autorización por incidencia.
-montarRutasSeguimientoIncidencias(app, {
-  verificarToken: dependenciasIA.verificarToken,
-  servicio: servicioSeguimientoIncidencias,
-});
-
-montarRutasJustificantesCobro(app, {
-  verificarToken: dependenciasIA.verificarToken,
-  servicio: servicioJustificantesCobro,
-});
-
-montarRutasActualizacionRenta(app, {
-  verificarToken: dependenciasIA.verificarToken,
-  servicio: servicioActualizacionRenta,
-});
-
-montarRutasDocumentos(app, {
-  verificarToken: dependenciasIA.verificarToken,
-  servicio: servicioDocumentos,
-});
-
-montarRutasPortalPublico(app, { servicio: servicioPortalPublico });
-
-// H-07/H-08 · OTP de actas con AUTORIDAD EN SERVIDOR: el código se genera aquí
-// (CSPRNG + SHA-256 con sal), el destino se deriva del acta —nunca de un buzón
-// libre enviado por el cliente— y la firma se acredita con un commit atómico.
-// Sin credencial de servicio responde 503: no hay OTP en el navegador.
-montarRutasOtpActas(app, {
-  verificarToken: (token) => dependenciasIA.verificarToken(token),
-  puerto: dependenciasIA.firestore,
-  transporte: {
-    modo: transporteEmail.modo,
-    proveedor: transporteEmail.proveedor,
-    provider: transporteEmail.provider,
-  },
-});
-
-montarRutasAdminIA(app, {
-  verificarToken: dependenciasIA.verificarToken,
-  gobierno: dependenciasIA.gobierno,
-  politica: dependenciasIA.politica,
-  ...(dependenciasIA.errorPolitica ? { errorPolitica: dependenciasIA.errorPolitica } : {}),
-});
-
-// ---------------------------------------------------------------------------
-// IA · FASE 9 — ALTA GUIADA DE LA LLAVE PROPIA (server/ia/rutasLlavesIA.ts)
-// GET/PUT/DELETE /api/ia/llave y POST /api/ia/llave/verificar. Autorización en
-// servidor (token verificado + perfil veraz); la llave nunca vuelve al cliente.
-// La verificación con el proveedor sólo se monta con IA_LLAVES_VERIFICACION=PROVEEDOR
-// (decisión expresa): el repositorio no la activa.
-// ---------------------------------------------------------------------------
-montarRutasLlavesIA(app, {
-  verificarToken: dependenciasIA.verificarToken,
-  gobierno: dependenciasIA.gobierno,
-  llaves: dependenciasIA.llaves,
-  ...(dependenciasIA.errorLlaves ? { errorLlaves: dependenciasIA.errorLlaves } : {}),
-  sinLlave: dependenciasIA.sinLlave,
-  verificador: dependenciasIA.verificacionLlaves === 'PROVEEDOR' && dependenciasIA.llaves ? crearVerificadorGeminiReal() : null,
+  res.json({ status: 'ok', geminiKeyConfigured: !!process.env.GEMINI_API_KEY });
 });
 
 // ---------------------------------------------------------------------------
@@ -2913,42 +2655,6 @@ app.post('/api/notificaciones/enviar', async (req, res) => {
   } catch (err) {
     res.status(500).json({ ok: false, error: 'error_interno', motivoDenegacion: err instanceof Error ? err.message : 'Error inesperado' });
   }
-});
-
-// ---------------------------------------------------------------------------
-// FASE A — PRUEBA TÉCNICA AISLADA DE SMTP (POST /api/notificaciones/probar-smtp)
-// Exclusiva para ADMINISTRADOR autenticado, destinatario acotado al propio
-// administrador o al buzón del despacho, sin DispatcherNotificaciones ni
-// escrituras en Firestore.
-// ---------------------------------------------------------------------------
-montarRutaPruebaSmtp(app, {
-  verificarToken: dependenciasIA.verificarToken,
-  fuentePerfil: fuentePerfilNotificaciones,
-  transporte: transporteEmail,
-  identidadDespacho,
-});
-
-// ---------------------------------------------------------------------------
-// FASE A — RELOJ DIARIO DE AVISOS (Vercel Cron → GET /api/cron/avisos)
-// Sin CRON_SECRET el endpoint responde 503 y NO ejecuta nada (fallo cerrado);
-// con credencial de servicio, el barrido es idempotente y deja resumen
-// trazable (avisos del día 5 al inquilino y al propietario, reintentos
-// pendientes). No marca cobros: eso sigue siendo `registrarPagoPeriodo`.
-// ---------------------------------------------------------------------------
-const puertoFirestoreReloj = dependenciasIA.firestore;
-montarRutaCronAvisos(app, {
-  secreto: process.env.CRON_SECRET?.trim() || null,
-  ejecutar: puertoFirestoreReloj
-    ? (origen) => ejecutarRelojAvisos({
-        ahora: new Date(),
-        puerto: puertoFirestoreReloj,
-        crearDispatcher: construirDispatcher,
-        contexto: { perfil: 'SISTEMA' },
-        identidadDespacho,
-        origen,
-      })
-    : null,
-  motivoNoDisponible: 'Sin credencial de servicio de Firestore el reloj no puede leer contratos ni persistir el estado real de entrega.',
 });
 
 // SPA fallback for direct public links (/solicitud/*, /visita/*)

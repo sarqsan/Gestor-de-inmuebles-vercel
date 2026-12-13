@@ -23,9 +23,7 @@ export type AccionDocumental =
   | 'EXPEDIENTE_ASOCIACION'
   | 'EXPEDIENTE_DESASOCIACION';
 
-// P3: 'profesional' reutiliza la entidad ya existente en AuditLog para los
-// documentos acreditativos de profesionales (mismo libro audit_logs).
-export type EntidadExpedienteAuditada = 'documento_expediente' | 'expediente_fiscal' | 'profesional';
+export type EntidadExpedienteAuditada = 'documento_expediente' | 'expediente_fiscal';
 
 export interface PayloadAuditoriaExpediente {
   usuarioId: string;

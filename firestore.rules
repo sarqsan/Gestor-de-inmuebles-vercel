@@ -307,13 +307,6 @@ service cloud.firestore {
         && (pidEnAmbitoEscritura(pidDelInmuebleAmbito(inmuebleId))
           || inmuebleParcialIndexado(pidDelInmuebleAmbito(inmuebleId), inmuebleId, true)));
     }
-    // R-2/R-3 — `propietarioId` denormalizado en candidatos y solicitudes_documentacion: sirve para
-    // listar por titular (`where('propietarioId','==', pid)`). Solo puede valer el titular REAL del
-    // inmueble al que pertenece el documento: impide reasignarlo a la cartera de otro titular.
-    function propietarioCoherenteConInmueble(d) {
-      return !('propietarioId' in d) || ('inmuebleId' in d && d.inmuebleId is string
-        && pidDelInmuebleAmbito(d.inmuebleId) == d.propietarioId);
-    }
     function pidDelContratoAmbito(contratoId) {
       return get(/databases/$(database)/documents/contratos_formalizacion/$(contratoId)).data.propietarioId;
     }
@@ -392,36 +385,6 @@ service cloud.firestore {
       return isPropietarioRole()
         && 'propietarioId' in existing() && existing().propietarioId == myPropId()
         && 'propietarioId' in incoming() && incoming().propietarioId == myPropId();
-    }
-
-    // --- P1 · Participantes del canal de una orden de trabajo ---------------
-    // El trabajo es la ÚNICA fuente de verdad de quién participa. Nunca se
-    // confía en los campos del propio mensaje para decidir el acceso.
-    function trabajoDelMensaje(m) {
-      return get(/databases/$(database)/documents/trabajos_profesionales/$(m.trabajoId)).data;
-    }
-    function soyParteDelTrabajo(t) {
-      return (isPropietarioRole() && 'propietarioId' in t && t.propietarioId == myPropId())
-        || (isProfesionalRole() && 'profesionalId' in t && t.profesionalId == myProfId());
-    }
-    function mensajeDeTrabajoLegible(m) {
-      return 'trabajoId' in m && m.trabajoId is string
-        && exists(/databases/$(database)/documents/trabajos_profesionales/$(m.trabajoId))
-        && soyParteDelTrabajo(trabajoDelMensaje(m));
-    }
-    function mensajeDeTrabajoCreable() {
-      return 'trabajoId' in incoming() && incoming().trabajoId is string
-        && exists(/databases/$(database)/documents/trabajos_profesionales/$(incoming().trabajoId))
-        && soyParteDelTrabajo(trabajoDelMensaje(incoming()))
-        // El autor firma con SU uid y con SU rol; nadie puede suplantar.
-        && 'remitenteUid' in incoming() && incoming().remitenteUid == request.auth.uid
-        && 'remitenteRol' in incoming()
-        && incoming().remitenteRol is string
-        && ((isPropietarioRole() && incoming().remitenteRol == 'PROPIETARIO')
-            || (isProfesionalRole() && incoming().remitenteRol == 'PROFESIONAL'))
-        && 'texto' in incoming() && incoming().texto is string
-        && incoming().texto.size() >= 1 && incoming().texto.size() <= 4000
-        && 'createdAt' in incoming();
     }
 
     // Validación del espejo de identidad contra el perfil autoritativo.
@@ -538,22 +501,14 @@ service cloud.firestore {
     // E: la ausencia de perfil NO convierte a un Auth recién creado en staff.
     // El espejo apunta a la ficha autoritativa, cuyo UID/estado/tipo deben
     // concordar. El inquilino puede tener usuarioId distinto del Auth UID.
-    // Mismas condiciones que la versión anterior (espejo ACTIVO, perfil ACTIVO con el
-    // mismo UID y tipo). Cada documento se lee UNA vez y se pasa como parámetro: el motor
-    // limita las expresiones evaluadas por petición (1000), y repetir `me()`/`get()` en
-    // cada llamada agotaba ese presupuesto y denegaba operaciones legítimas.
     function perfilActualVeraz() {
       return isSignedIn() && exists(/databases/$(database)/documents/usuarios_auth/$(request.auth.uid))
-        && perfilVerazDesde(get(/databases/$(database)/documents/usuarios_auth/$(request.auth.uid)).data);
-    }
-    function perfilVerazDesde(m) {
-      return isValidId(m.usuarioId)
-        && exists(/databases/$(database)/documents/usuarios/$(m.usuarioId))
-        && m.estado == 'ACTIVO'
-        && perfilUsuarioCoincide(get(/databases/$(database)/documents/usuarios/$(m.usuarioId)).data, m);
-    }
-    function perfilUsuarioCoincide(u, m) {
-      return u.authUid == request.auth.uid && u.estado == 'ACTIVO' && u.tipoPerfil == m.tipoPerfil;
+        && isValidId(me().usuarioId)
+        && exists(/databases/$(database)/documents/usuarios/$(me().usuarioId))
+        && me().estado == 'ACTIVO'
+        && get(/databases/$(database)/documents/usuarios/$(me().usuarioId)).data.authUid == request.auth.uid
+        && get(/databases/$(database)/documents/usuarios/$(me().usuarioId)).data.estado == 'ACTIVO'
+        && get(/databases/$(database)/documents/usuarios/$(me().usuarioId)).data.tipoPerfil == me().tipoPerfil;
     }
     function isTenant() {
       return isSignedIn() && !isMasterAdmin() &&
@@ -563,23 +518,9 @@ service cloud.firestore {
           && getUsuarioActual().authUid == request.auth.uid));
     }
 
-    // PERSONAL INTERNO (cierre de seguridad IA): administración, profesionales y master.
-    // El perfil PROPIETARIO ya NO forma parte de esta función: un titular no adquiere
-    // privilegios de personal interno por su perfil. Sus permisos sobre datos de su
-    // cartera se conceden con `ambitoPorInmuebleLectura/Escritura` (o equivalentes),
-    // nunca con `isStaff()`.
-    // PROFESIONAL solo cuenta como personal con una ficha profesional EXISTENTE
-    // vinculada en el espejo (usuarios_auth.profesionalId). Un perfil PROFESIONAL
-    // sin ficha real (cuentas creadas antes de esta corrección) no obtiene acceso
-    // de personal, aunque su perfil esté ACTIVO.
-    // El espejo se lee UNA vez y se pasa como parámetro (mismo criterio que perfilActualVeraz).
-    function personalDesdeEspejo(m) {
-      return m.tipoPerfil == 'ADMINISTRADOR'
-        || (m.tipoPerfil == 'PROFESIONAL' && 'profesionalId' in m && isValidId(m.profesionalId)
-            && exists(/databases/$(database)/documents/profesionales/$(m.profesionalId)));
-    }
     function isStaff() {
-      return isMasterAdmin() || (perfilActualVeraz() && personalDesdeEspejo(me()));
+      return isMasterAdmin() || (perfilActualVeraz() &&
+        me().tipoPerfil in ['ADMINISTRADOR', 'PROPIETARIO', 'PROFESIONAL']);
     }
 
     function tenantContratoIds() {
@@ -728,37 +669,30 @@ service cloud.firestore {
             && n.estado == e.estado && n.eventos == e.eventos
             && n.diff(e).affectedKeys().hasOnly(['resolucionInvitacion','roadmap01AuditId'])));
     }
-    // Gestión indexada del espejo: UNA lectura de `gestiones_cartera/{id}` por función y el
-    // mismo predicado que antes (titular, gestor, ACTIVA, sin delegación parcial, ACEPTADA).
-    // Repetir el get en cada condición agotaba el presupuesto de 1000 expresiones por petición.
-    function gestionIndexadaActivaCompleta(pid, g) {
-      return g.propietarioId == pid && g.gestorUsuarioId == me().usuarioId
-        && g.estado == 'ACTIVA' && g.inmuebleIds.size() == 0 && g.resolucionInvitacion == 'ACEPTADA';
-    }
-    function gestionIndexadaEscritura(pid, g) {
-      return gestionIndexadaActivaCompleta(pid, g) && g.permiso == 'LECTURA_ESCRITURA'
-        && g.responsableActual == 'GESTOR';
-    }
     function gestionActivaCompletaIndexada(pid) {
       return activeUser() && 'gestionesPorPropietario' in me()
         && me().gestionesPorPropietario is map && pid in me().gestionesPorPropietario
-        && gestionIndexadaActivaCompleta(pid, get(/databases/$(database)/documents/gestiones_cartera/$(me().gestionesPorPropietario[pid])).data);
+        && get(/databases/$(database)/documents/gestiones_cartera/$(me().gestionesPorPropietario[pid])).data.propietarioId == pid
+        && get(/databases/$(database)/documents/gestiones_cartera/$(me().gestionesPorPropietario[pid])).data.gestorUsuarioId == me().usuarioId
+        && get(/databases/$(database)/documents/gestiones_cartera/$(me().gestionesPorPropietario[pid])).data.estado == 'ACTIVA'
+        && get(/databases/$(database)/documents/gestiones_cartera/$(me().gestionesPorPropietario[pid])).data.inmuebleIds.size() == 0
+        && get(/databases/$(database)/documents/gestiones_cartera/$(me().gestionesPorPropietario[pid])).data.resolucionInvitacion == 'ACEPTADA';
     }
     function gestionCompletaEscrituraIndexada(pid) {
-      return activeUser() && 'gestionesPorPropietario' in me()
-        && me().gestionesPorPropietario is map && pid in me().gestionesPorPropietario
-        && gestionIndexadaEscritura(pid, get(/databases/$(database)/documents/gestiones_cartera/$(me().gestionesPorPropietario[pid])).data);
-    }
-    function inmuebleParcialIndexadoG(pid, inmId, escritura, g) {
-      return g.propietarioId == pid && g.gestorUsuarioId == me().usuarioId
-        && g.estado == 'ACTIVA' && g.resolucionInvitacion == 'ACEPTADA'
-        && inmId in g.inmuebleIds
-        && (!escritura || (g.permiso == 'LECTURA_ESCRITURA' && g.responsableActual == 'GESTOR'));
+      let g = get(/databases/$(database)/documents/gestiones_cartera/$(me().gestionesPorPropietario[pid])).data;
+      return gestionActivaCompletaIndexada(pid) && g.permiso == 'LECTURA_ESCRITURA'
+        && g.responsableActual == 'GESTOR';
     }
     function inmuebleParcialIndexado(pid, inmId, escritura) {
       return activeUser() && 'gestionesPorPropietario' in me()
         && me().gestionesPorPropietario is map && pid in me().gestionesPorPropietario
-        && inmuebleParcialIndexadoG(pid, inmId, escritura, get(/databases/$(database)/documents/gestiones_cartera/$(me().gestionesPorPropietario[pid])).data);
+        && get(/databases/$(database)/documents/gestiones_cartera/$(me().gestionesPorPropietario[pid])).data.propietarioId == pid
+        && get(/databases/$(database)/documents/gestiones_cartera/$(me().gestionesPorPropietario[pid])).data.gestorUsuarioId == me().usuarioId
+        && get(/databases/$(database)/documents/gestiones_cartera/$(me().gestionesPorPropietario[pid])).data.estado == 'ACTIVA'
+        && get(/databases/$(database)/documents/gestiones_cartera/$(me().gestionesPorPropietario[pid])).data.resolucionInvitacion == 'ACEPTADA'
+        && inmId in get(/databases/$(database)/documents/gestiones_cartera/$(me().gestionesPorPropietario[pid])).data.inmuebleIds
+        && (!escritura || (get(/databases/$(database)/documents/gestiones_cartera/$(me().gestionesPorPropietario[pid])).data.permiso == 'LECTURA_ESCRITURA'
+          && get(/databases/$(database)/documents/gestiones_cartera/$(me().gestionesPorPropietario[pid])).data.responsableActual == 'GESTOR'));
     }
 
     // La cuenta INQUILINO solo nace de una invitación activa vinculada a su contrato.
@@ -773,24 +707,17 @@ service cloud.firestore {
           getEnlaceE(enlaceId).usosActuales < getEnlaceE(enlaceId).usosMaximos);
     }
 
-    // Alta de PROFESIONAL desde el cliente: exige (a) email Auth verificado,
-    // (b) una ficha profesionales/{id} EXISTENTE y (c) una invitación de
-    // profesional ACTIVA, nominal para ese email y vinculada a esa misma ficha.
-    // Sin fallback: no hay caso en que la ausencia de profesionalId o de ficha
-    // conceda el alta (corrección R-124, perfil PROFESIONAL).
-    function enlaceProfesionalNominalValido(e, profesionalId) {
-      return e.activo == true
-        && e.tipoPerfil == 'PROFESIONAL'
-        && e.profesionalIdVinculado == profesionalId
-        && e.emailInvitado == authEmail();
-    }
-    function profesionalVinculadoNominal(d) {
-      return request.auth.token.email_verified == true
-        && 'profesionalId' in d && isValidId(d.profesionalId)
-        && 'enlaceRegistroId' in d && isValidId(d.enlaceRegistroId)
-        && exists(/databases/$(database)/documents/profesionales/$(d.profesionalId))
-        && exists(/databases/$(database)/documents/enlaces_registro/$(d.enlaceRegistroId))
-        && enlaceProfesionalNominalValido(getEnlaceE(d.enlaceRegistroId), d.profesionalId);
+    // Un perfil profesional nuevo no puede apropiarse de una ficha ya
+    // existente por conocer su ID. La invitación a esa ficha ha de ser
+    // nominal para el email Auth y seguir activa; legacy sin email se reemite.
+    function profesionalExistenteInvitado(d) {
+      return !('profesionalId' in d) || !exists(/databases/$(database)/documents/profesionales/$(d.profesionalId))
+        || ('enlaceRegistroId' in d && isValidId(d.enlaceRegistroId)
+          && exists(/databases/$(database)/documents/enlaces_registro/$(d.enlaceRegistroId))
+          && getEnlaceE(d.enlaceRegistroId).activo == true
+          && getEnlaceE(d.enlaceRegistroId).tipoPerfil == 'PROFESIONAL'
+          && getEnlaceE(d.enlaceRegistroId).profesionalIdVinculado == d.profesionalId
+          && getEnlaceE(d.enlaceRegistroId).emailInvitado == authEmail());
     }
 
     // La activación nominal exige invitación vigente por ruta fija y un
@@ -1020,35 +947,11 @@ service cloud.firestore {
         || (isPropietarioRole() && myPropId() in resource.data.titularesIds)
         || inmuebleEnCarteraGestionada(resource.data);
 
-      // CREACIÓN (importación / alta). Tres vías, ninguna por el selector de la UI:
-      //  1. master;
-      //  2. titular o copropietario principal propio (PROPIETARIO);
-      //  3. CARTERA DELEGADA con escritura (PROMOCIÓN, prueba en
-      //     tests/promocion-creacion-inmueble-reglas.test.ts): el mismo predicado
-      //     que el `update` (`inmuebleEnCarteraEscritura`: gestión ACTIVA +
-      //     LECTURA_ESCRITURA + responsable GESTOR, o `carterasE` del espejo).
-      //     Restricciones: una sola cartera (propietarioId), sin segundo titular
-      //     (propietarioPrincipalId, si existe, igual a propietarioId) y sin
-      //     declarar cotitulares (titularesIds). Ni lectura, ni delegación parcial,
-      //     ni administración amplían la creación.
-      // POLÍTICA DE COPROPIEDAD (B): un titular sólo CREA inmuebles de los que es
-      // titular canónico (`propietarioId == myPropId()`). Principal, secundario y
-      // cotitulares deben estar en su ámbito de escritura (él mismo o carteras E).
-      // Ya NO se admite crear con `propietarioPrincipalId` propio sobre un
-      // `propietarioId` ajeno (asignarse principal de un inmueble ajeno).
-      // ÍNDICE `titularesIds`: APLAZADO (decisión del titular). Se mantiene el
-      // comportamiento de HEAD: la UI escribe titulares de ámbito (tit_…) en el
-      // índice. Lo que sí se restringe aquí es el principal (ámbito propio).
-      function altaPropietarioPropia() {
-        return isPropietarioRole() && 'propietarioId' in incoming() && incoming().propietarioId == myPropId()
-          && (!('propietarioPrincipalId' in incoming()) || pidEnAmbitoEscritura(incoming().propietarioPrincipalId));
-      }
-      allow create: if isMasterAdmin() || altaPropietarioPropia() || (
-        activeUser()
-        && 'propietarioId' in incoming() && incoming().propietarioId is string
-        && inmuebleEnCarteraEscritura(incoming())
-        && (!('propietarioPrincipalId' in incoming()) || incoming().propietarioPrincipalId == incoming().propietarioId)
-        && !('titularesIds' in incoming())
+      allow create: if isMasterAdmin() || (
+        isPropietarioRole() && (
+          ('propietarioId' in incoming() && incoming().propietarioId == myPropId()) ||
+          ('propietarioPrincipalId' in incoming() && incoming().propietarioPrincipalId == myPropId())
+        )
       );
       // DELTA-C (titularidad, FASE 8A): defensa adaptada de C (que congela
       // propietarioPrincipalId/propietarioSecundarioId en todo update no-master).
@@ -1065,32 +968,13 @@ service cloud.firestore {
           && (('propietarioPrincipalId' in existing() ? existing().propietarioPrincipalId : '') == ('propietarioPrincipalId' in incoming() ? incoming().propietarioPrincipalId : ''))
           && (('propietarioSecundarioId' in existing() ? existing().propietarioSecundarioId : '') == ('propietarioSecundarioId' in incoming() ? incoming().propietarioSecundarioId : ''));
       }
-      // Principal no canónico: puede seguir siéndolo (o mover datos fiscales), nunca
-      // fijar el canónico ni transmitir. (Rama HEAD restringida a no canónicos.)
-      function sigoSiendoTitular() {
-        return ('propietarioId' in incoming() && incoming().propietarioId == myPropId())
-          || ('propietarioPrincipalId' in incoming() && incoming().propietarioPrincipalId == myPropId());
-      }
       function soyTitularActual() {
         return ('propietarioId' in existing() && existing().propietarioId == myPropId())
           || ('propietarioPrincipalId' in existing() && existing().propietarioPrincipalId == myPropId());
       }
-      // Sólo el titular CANÓNICO puede ampliar o redefinir la titularidad. El
-      // principal no canónico NO la altera (antes podía fijarse a sí mismo y
-      // abrir la puerta a terceros).
-      function soyCanonicoActual() {
-        return 'propietarioId' in existing() && existing().propietarioId == myPropId();
-      }
-      // Cotitulares/principal nuevos: sólo titulares de mi ámbito de escritura
-      // (carteras E o yo mismo). Quitar titulares siempre es posible. El
-      // `propietarioSecundarioId` es dato fiscal que NO concede acceso (ver
-      // DELTA-C): no se restringe aquí.
-      // Principal nuevo: sólo uno de mi ámbito de escritura (o el que ya tenía).
-      // El índice `titularesIds` queda APLAZADO (ver altaPropietarioPropia).
-      function titularesNuevosEnAmbito() {
-        return !('propietarioPrincipalId' in incoming())
-          || incoming().propietarioPrincipalId == ('propietarioPrincipalId' in existing() ? existing().propietarioPrincipalId : '')
-          || pidEnAmbitoEscritura(incoming().propietarioPrincipalId);
+      function sigoSiendoTitular() {
+        return ('propietarioId' in incoming() && incoming().propietarioId == myPropId())
+          || ('propietarioPrincipalId' in incoming() && incoming().propietarioPrincipalId == myPropId());
       }
       // D2 (§2 — titularidad jurídica ≠ gestión): el propietarioId económico
       // es el identificador canónico del ámbito. Ninguna rama no-master puede
@@ -1112,8 +996,7 @@ service cloud.firestore {
           && (!('gestionesPorPropietario' in me()) || mismoCampoOpcional('contratoActivoId')))
         || (inmuebleParcialIndexado(existing().propietarioId, inmuebleId, true) && titularidadInalterada()
           && (('contratoActivoId' in existing() ? existing().contratoActivoId : '') == ('contratoActivoId' in incoming() ? incoming().contratoActivoId : '')))
-        || (isPropietarioRole() && !soyCanonicoActual() && soyTitularActual() && propietarioCanonicoInalterado() && (titularidadInalterada() || sigoSiendoTitular()))
-        || (isPropietarioRole() && soyCanonicoActual() && propietarioCanonicoInalterado() && titularesNuevosEnAmbito())
+        || (isPropietarioRole() && soyTitularActual() && propietarioCanonicoInalterado() && (titularidadInalterada() || sigoSiendoTitular()))
         || (isPropietarioRole() && canReachInmuebleId(inmuebleId) && titularidadInalterada());
       allow delete: if isMasterAdmin();
 
@@ -1231,10 +1114,8 @@ service cloud.firestore {
             && request.resource.data.nombre.size() <= 200;
         }
         function transicionCargaValida() {
-          return ((resource.data.estado in ['PENDIENTE_STORAGE', 'ERROR_STORAGE']
-              && request.resource.data.estado in ['DISPONIBLE', 'ERROR_STORAGE', 'PENDIENTE_STORAGE'])
-            // P3: pérdida o alteración detectada del objeto → no disponible.
-            || (resource.data.estado == 'DISPONIBLE' && request.resource.data.estado == 'ERROR_STORAGE'))
+          return resource.data.estado in ['PENDIENTE_STORAGE', 'ERROR_STORAGE']
+            && request.resource.data.estado in ['DISPONIBLE', 'ERROR_STORAGE', 'PENDIENTE_STORAGE']
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado', 'actualizadoEl']);
         }
         function transicionBorradoValida() {
@@ -1328,23 +1209,8 @@ service cloud.firestore {
       // por el índice `titularesIds` de cada inmueble y se leen una a una.
       allow list: if false;
 
-      // Asignar un titular exige que esté en el ámbito de escritura de quien
-      // escribe (o que lo haga el master/administración). Sin esto, cualquier
-      // titular con un inmueble propio podía registrar a un tercero.
-      // Titular de ÁMBITO (ficha `propietarios/tit_…` con `ambitoPropietarioId` = yo):
-      // la autoridad es por DOCUMENTO (get de una ruta fija por titularidad). Sin ficha
-      // propia no hay titularidad asignable.
-      function titularDeAmbitoPropio(pid) {
-        return isPropietarioRole() && pid is string && pid.matches('^tit_[a-z0-9]{8,48}$')
-          && exists(/databases/$(database)/documents/propietarios/$(pid))
-          && get(/databases/$(database)/documents/propietarios/$(pid)).data.ambitoPropietarioId == myPropId();
-      }
-      function titularAsignableEnAmbito(pid) {
-        return esAdminInmuebles() || (pid is string && (pidEnAmbitoEscritura(pid) || titularDeAmbitoPropio(pid)));
-      }
       allow create: if puedoEscribirTitularidadDe(incoming().inmuebleId)
         && claveCoherente(incoming()) && estadoValido(incoming())
-        && titularAsignableEnAmbito(incoming().propietarioId)
         && porcentajeValido(incoming()) && cierreBienFormado(incoming());
 
       allow update: if puedoEscribirTitularidadDe(existing().inmuebleId)
@@ -1808,52 +1674,6 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // 2H-bis. MENSAJES DE TRABAJO (P1 — propietario ↔ profesional por orden)
-    //
-    // POR QUÉ UNA COLECCIÓN NUEVA Y NO `mensajes_portal`:
-    //   `mensajes_portal` exige `contratoId` y su ámbito se deriva del contrato
-    //   (propietario ↔ inquilino). Una orden de trabajo NO tiene contrato, y el
-    //   profesional no es parte de ninguno. Forzar el hilo del profesional
-    //   dentro de `mensajes_portal` habría exigido relajar su ámbito y habría
-    //   puesto en riesgo el aislamiento del hilo del inquilino. Por eso el canal
-    //   del profesional es una colección APARTE, minúscula y acotada.
-    //   `mensajes_portal` NO se toca: ni una línea de su bloque 39 cambia.
-    //
-    // AISLAMIENTO (lo importante):
-    //   - A quién se le permite hablar NO se deduce del mensaje, sino del
-    //     TRABAJO (`trabajos_profesionales/{trabajoId}`): su `propietarioId` y su
-    //     `profesionalId`. Un mensaje no puede "declarar" participantes.
-    //   - Un profesional JAMÁS lee el hilo de otro: la pertenencia se comprueba
-    //     contra los trabajos que tiene asignados.
-    //   - `remitenteUid` tiene que ser el UID de quien escribe y
-    //     `remitenteRol` uno de los dos roles del canal: no se puede firmar un
-    //     mensaje en nombre de otro ni inventarse un tercer rol.
-    //   - Sin `delete`: el hilo es registro de comunicaciones (mismo criterio
-    //     que `mensajes_portal` y que las actas).
-    //   - No hay canal profesional ↔ profesional: el único rol que puede
-    //     escribir en un hilo es el propietario del trabajo o el profesional
-    //     asignado a ESE trabajo.
-    // =========================================================================
-    match /mensajes_trabajo/{mensajeId} {
-      // Puede LEER quien participa en el trabajo: su propietario o su
-      // profesional asignado. (get y list tienen el mismo criterio.)
-      allow get: if isMasterAdmin() || mensajeDeTrabajoLegible(existing());
-      allow list: if isMasterAdmin() || mensajeDeTrabajoLegible(resource.data);
-      // Se puede ESCRIBIR solo si el mensaje es coherente con el trabajo y el
-      // autor es quien dice ser.
-      allow create: if isMasterAdmin() || mensajeDeTrabajoCreable();
-      // Solo se actualiza el acuse de lectura del destinatario. El texto de un
-      // mensaje enviado NO se puede reescribir (integridad del registro).
-      allow update: if isMasterAdmin() || (
-        mensajeDeTrabajoLegible(existing())
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-             'leidoPorPropietario', 'leidoPorProfesional'
-           ])
-      );
-      allow delete: if false;
-    }
-
-    // =========================================================================
     // 2I. PRESUPUESTOS DE PROFESIONALES (FASE 4 - COMPARATIVA Y ADJUDICACIÓN)
     // =========================================================================
     match /presupuestos_profesionales/{presupuestoId} {
@@ -2123,138 +1943,116 @@ service cloud.firestore {
     // puede tocar un conjunto acotado de campos.
     // =========================================================================
     match /candidatos/{candidatoId} {
-      // R-2 (cierre 2026-10-14): ya NO hay lectura pública por id. El enlace del cuestionario lo sirve
-      // el servidor (`/api/cuestionario/:token`) con el token guardado en el propio candidato.
-      allow get: if isStaff() || ('inmuebleId' in resource.data && ambitoPorInmuebleLectura(resource.data.inmuebleId));
-      // Listado: personal interno, o titular/gestor de cartera por `where('propietarioId','==', pid)`.
-      allow list: if isStaff() || inmuebleEnCarteraGestionada(resource.data)
-        || (isPropietarioRole() && 'propietarioId' in resource.data && resource.data.propietarioId == myPropId());
+      // get permanece accesible por el enlace de cuestionario por token.
+      allow get: if true;
+      allow list: if isSignedIn();
 
-      // P0.2.2 — SIN alta anónima. El candidato lo crea el SERVIDOR mediante
-      // `POST /api/solicitud/:token` (Admin SDK, fuera de estas reglas) o el
-      // personal interno / titular en su ámbito. La rama pública histórica
-      // (`nombre/email/telefono`) queda RETIRADA: era escritura sin sesión,
-      // sin antispam y sin validación de propietario.
-      allow create: if isStaff() || ('inmuebleId' in incoming() && ambitoPorInmuebleEscritura(incoming().inmuebleId)
-        && propietarioCoherenteConInmueble(incoming()) && isSignedIn());
-      // R-1 (cierre 2026-10-14): la rama anónima del cuestionario se RETIRA. Un candidato responde
-      // mediante el servidor, que valida el token y escribe por lista blanca. Un titular solo modifica
-      // candidatos de SU cartera, sin reasignarlos a otro inmueble ni a otro titular.
+      allow create: if isSignedIn() || (
+        incoming().keys().hasAll(['nombre', 'email', 'telefono', 'estado'])
+        && incoming().nombre is string
+        && incoming().nombre.size() > 0
+      );
+      // D2 (§7.4): el update/delete global ya no es `isSignedIn()` (cualquier
+      // cuenta, incluido un inquilino, modificaba PII ajena) sino `isStaff()`.
+      // La rama anónima del cuestionario/documentación queda intacta.
       allow update: if isStaff() || (
-        'inmuebleId' in resource.data && ambitoPorInmuebleEscritura(resource.data.inmuebleId)
-        && 'inmuebleId' in incoming() && incoming().inmuebleId == existing().inmuebleId
-        && propietarioCoherenteConInmueble(incoming())
+        // Candidato respondiendo su cuestionario / aportando documentación
+        incoming().diff(existing()).affectedKeys().hasAny([
+          'cuestionarioIncidencias',
+          'cuestionarioToken',
+          'fechaCuestionario',
+          'estado',
+          'documentosAnalizados',
+          'notasAdicionales',
+          'ingresosMensuales',
+          'antiguedadAnos',
+          'tipoContrato',
+          'empresa',
+          'numInquilinos',
+          'tieneMascotas'
+        ])
       );
-      allow delete: if isStaff() || (
-        'inmuebleId' in resource.data && ambitoPorInmuebleEscritura(resource.data.inmuebleId)
-      );
+      allow delete: if isStaff();
     }
 
     // =========================================================================
-    // 4. SOLICITUDES DE ALQUILER (alta pública por SERVIDOR, P0.2)
+    // 4. SOLICITUDES DE ALQUILER (creación pública de captación)
     // =========================================================================
     match /solicitudes/{solicitudId} {
       // BLOQUE E (reconciliado): el inquilino no lee solicitudes (el alta sigue siendo pública).
-      // Lectura por cartera (titular o gestor con L del inmueble); listado global solo interno.
-      allow get: if isStaff() || ('inmuebleId' in resource.data && ambitoPorInmuebleLectura(resource.data.inmuebleId));
-      allow list: if isStaff();
-      // P0.2.2 — SIN alta anónima de solicitudes. Solo personal interno o
-      // titular/gestor autenticado en su ámbito; el alta pública la escribe el
-      // SERVIDOR (`POST /api/solicitud/:token`) con token, honeypot y límite.
-      allow create: if isStaff() || (isSignedIn() && 'inmuebleId' in incoming()
-        && ambitoPorInmuebleEscritura(incoming().inmuebleId)
-        && propietarioCoherenteConInmueble(incoming()));
+      allow read: if isStaff();
+      allow create: if incoming().keys().hasAll(['nombre', 'email', 'telefono', 'inmuebleId', 'estado'])
+        && incoming().nombre is string
+        && incoming().email is string;
       // D2 (§7.4): `isSignedIn()` → `isStaff()` (ver candidatos).
-      allow update: if isStaff() || ('inmuebleId' in resource.data && ambitoPorInmuebleEscritura(resource.data.inmuebleId));
-      allow delete: if isStaff() || ('inmuebleId' in resource.data && ambitoPorInmuebleEscritura(resource.data.inmuebleId));
+      allow update, delete: if isStaff();
     }
 
     // =========================================================================
     // 5. INVITACIONES DE VISITA (confirmación/reserva pública por token)
-    // CIERRE VISITAS (2026-10-14): el anónimo queda DENEGADO en todas las operaciones (el
-    // flujo público de visita pasa por el servidor). El personal y el titular/gestor de cartera
-    // conservan su ámbito.
+    // DELTA-C (FASE 8B): validación de forma adaptada de C. El personal
+    // autenticado conserva el acceso; el anónimo queda acotado a las formas
+    // del flujo público (reserva/apertura: status, bookedAt, reserva,
+    // confirmado, openedAt). Validación de campos ≠ aislamiento completo.
     // =========================================================================
     match /invitaciones/{invitacionId} {
-      // CIERRE VISITAS (2026-10-14): sin lectura ni escritura anónima. El candidato usa el
-      // servidor (/api/visita/:token), que resuelve SU invitación por token.
-      // Personal: todo. Titular o gestor: solo las invitaciones de SU cartera, por `propietarioId`
-      // estampado en el documento (consulta por igualdad que las reglas sí pueden demostrar).
-      allow get: if isStaff() || inmuebleEnCarteraGestionada(resource.data)
-        || (isPropietarioRole() && 'propietarioId' in resource.data && resource.data.propietarioId == myPropId());
-      allow list: if isStaff() || inmuebleEnCarteraGestionada(resource.data)
-        || (isPropietarioRole() && 'propietarioId' in resource.data && resource.data.propietarioId == myPropId());
-      allow create: if isStaff() || ('inmuebleId' in incoming() && ambitoPorInmuebleEscritura(incoming().inmuebleId)
-        && propietarioCoherenteConInmueble(incoming()));
-      allow update: if isStaff() || ('inmuebleId' in resource.data && ambitoPorInmuebleEscritura(resource.data.inmuebleId)
-        && 'inmuebleId' in incoming() && incoming().inmuebleId == existing().inmuebleId
-        && propietarioCoherenteConInmueble(incoming()));
-      allow delete: if isStaff() || (
-        'inmuebleId' in resource.data && ambitoPorInmuebleEscritura(resource.data.inmuebleId)
+      allow read: if true;
+      allow create: if isSignedIn() || (
+        incoming().keys().hasAll(['inmuebleId', 'status'])
+        && incoming().keys().hasAny(['candidatoId', 'candidateId'])
+        && incoming().status is string
       );
+      // D2 (§7.4): `isSignedIn()` → `isStaff()`; la rama anónima de reserva
+      // (status/bookedAt/reserva/confirmado/openedAt) queda intacta.
+      allow update: if isStaff() || (
+        incoming().diff(existing()).affectedKeys().hasAny(['status', 'bookedAt', 'reserva', 'confirmado', 'openedAt'])
+        && (!('status' in incoming()) || incoming().status is string)
+        && (!('reserva' in incoming()) || incoming().reserva is map)
+      );
+      allow delete: if isStaff();
     }
 
     // =========================================================================
-    // 6. TURNOS / SLOTS DE VISITA
-    // CIERRE VISITAS (2026-10-14): sin lectura ni escritura anónima (antes lectura pública y
-    // reserva anónima directa). La reserva pública se hace en el servidor, con escrituras
-    // atómicas y precondiciones de versión. Personal y titular/gestor de cartera: su ámbito.
+    // 6. TURNOS / SLOTS DE VISITA (reserva atómica pública)
+    // DELTA-C (FASE 8C): validación de forma adaptada de C (reserva atómica:
+    // disponible + vínculo de reserva). Autenticado intacto; anónimo acotado.
     // =========================================================================
     match /slots_visita/{slotId} {
-      allow get: if isStaff() || inmuebleEnCarteraGestionada(resource.data)
-        || (isPropietarioRole() && 'propietarioId' in resource.data && resource.data.propietarioId == myPropId());
-      allow list: if isStaff() || inmuebleEnCarteraGestionada(resource.data)
-        || (isPropietarioRole() && 'propietarioId' in resource.data && resource.data.propietarioId == myPropId());
-      allow create: if isStaff() || ('inmuebleId' in incoming() && ambitoPorInmuebleEscritura(incoming().inmuebleId)
-        && propietarioCoherenteConInmueble(incoming()));
-      allow update: if isStaff() || ('inmuebleId' in resource.data && ambitoPorInmuebleEscritura(resource.data.inmuebleId)
-        && 'inmuebleId' in incoming() && incoming().inmuebleId == existing().inmuebleId
-        && propietarioCoherenteConInmueble(incoming()));
-      allow delete: if isStaff() || (
-        'inmuebleId' in resource.data && ambitoPorInmuebleEscritura(resource.data.inmuebleId)
+      allow read: if true;
+      allow create: if isSignedIn() || (
+        incoming().keys().hasAll(['inmuebleId', 'fecha', 'horaInicio', 'horaFin'])
+        && incoming().fecha is string && incoming().horaInicio is string && incoming().horaFin is string
       );
+      // D2 (§7.4): `isSignedIn()` → `isStaff()`; la rama anónima de reserva
+      // atómica (disponible/reserva*) queda intacta.
+      allow update: if isStaff() || (
+        incoming().diff(existing()).affectedKeys().hasAny(['disponible', 'reservaCandidateId', 'reservaCandidateNombre', 'reservaInvitationId'])
+        && (!('disponible' in incoming()) || incoming().disponible is bool)
+      );
+      allow delete: if isStaff();
     }
 
     // =========================================================================
     // 7. SOLICITUDES DE DOCUMENTACIÓN POST-VISITA (portal público por token)
-    // Historial: DELTA-C (FASE 8D) permitía escritura anónima acotada a la aportación
-    // documental. Retirado en el cierre de seguridad IA: la aportación pasa por el
-    // servidor (token verificado) y la subida de ficheros por Storage (token en
-    // `firestore.get`). Ver bloque siguiente.
-    // =========================================================================
-    // CIERRE DE SEGURIDAD IA (2026-10-14): sin lectura pública, sin escritura anónima.
-    //  · Personal interno (`isStaff()`): gestión completa.
-    //  · Titular o gestor con cartera: solo las solicitudes de SUS inmuebles, mediante
-    //    `ambitoPorInmuebleLectura/Escritura` sobre `inmuebleId`. Una solicitud de otra
-    //    cartera queda denegada en get, create, update y delete.
-    //  · Anónimo: ninguna operación. El portal público no lee esta colección desde el
-    //    cliente: lo hace el SERVIDOR con el token de la solicitud
-    //    (server/ia/portalDocumentacion.ts, cuenta de servicio). Las reglas NO verifican
-    //    el token: esa verificación es del servidor y de la subida a Storage (ver storage.rules).
-    //  · `list` (listado global) solo para personal interno. Un titular no lista todas
-    //    las solicitudes; un listado filtrado por cartera requiere validación en emulador.
-    //  · Sin `inmuebleId` no hay ámbito: se deniega (fail closed).
-    //  · `update` no puede reasignar la solicitud a otro inmueble.
+    // DELTA-C (FASE 8D): validación de forma adaptada de C, extendida con los
+    // campos que el portal anónimo de main escribe realmente
+    // (`fechaUltimaActividad`, `historial`) y con `token` (nombre del campo en
+    // el modelo de main) además de `tokenDoc` (nombre en C). Autenticado
+    // intacto; anónimo acotado a la aportación documental.
     // =========================================================================
     match /solicitudes_documentacion/{solicitudDocId} {
-      allow get: if isStaff() || (
-        'inmuebleId' in resource.data && ambitoPorInmuebleLectura(resource.data.inmuebleId)
+      allow read: if true;
+      allow create: if isSignedIn() || (
+        incoming().keys().hasAll(['candidatoId', 'inmuebleId'])
+        && incoming().keys().hasAny(['tokenDoc', 'token'])
       );
-      // R-3: listado global solo personal; el titular lista SU cartera por `propietarioId` (consulta demostrable).
-      allow list: if isStaff() || inmuebleEnCarteraGestionada(resource.data)
-        || (isPropietarioRole() && 'propietarioId' in resource.data && resource.data.propietarioId == myPropId());
-      allow create: if isStaff() || (
-        'inmuebleId' in incoming() && ambitoPorInmuebleEscritura(incoming().inmuebleId)
-        && propietarioCoherenteConInmueble(incoming())
-      );
+      // D2 (§7.4): `isSignedIn()` → `isStaff()`; la rama anónima de
+      // aportación documental queda intacta.
       allow update: if isStaff() || (
-        'inmuebleId' in resource.data && ambitoPorInmuebleEscritura(resource.data.inmuebleId)
-        && 'inmuebleId' in incoming() && incoming().inmuebleId == existing().inmuebleId
-        && propietarioCoherenteConInmueble(incoming())
+        incoming().diff(existing()).affectedKeys().hasAny(['documentos', 'estado', 'fechaAportacion', 'comentariosCandidato', 'todosAportados', 'fechaUltimaActividad', 'historial'])
+        && (!('estado' in incoming()) || incoming().estado is string)
       );
-      allow delete: if isStaff() || (
-        'inmuebleId' in resource.data && ambitoPorInmuebleEscritura(resource.data.inmuebleId)
-      );
+      allow delete: if isStaff();
     }
 
     // =========================================================================
@@ -2262,8 +2060,7 @@ service cloud.firestore {
     // =========================================================================
     match /configuracion_aseguradoras/{aseguradoraId} {
       // BLOQUE E (reconciliado): configuración interna, oculta al inquilino.
-      // R-3: el titular la lee para contratar seguro (catálogo de aseguradoras, sin datos por titular).
-      allow read: if isStaff() || isPropietarioRole();
+      allow read: if isStaff();
       allow write: if isMasterAdmin();
     }
 
@@ -2348,12 +2145,7 @@ service cloud.firestore {
           // se validan arriba; los permisos por ámbito siguen gobernados
           // exclusivamente por las reglas D2/D3 y no por roles descriptivos.
           (incoming().tipoPerfil in ['PROPIETARIO', 'PROFESIONAL']
-            // PROFESIONAL: el alta nace PENDIENTE (la activación es solo administrativa),
-            // sin propietario asociado y con invitación nominal vigente a su ficha.
-            && (incoming().tipoPerfil != 'PROFESIONAL' || (
-              incoming().estado == 'PENDIENTE'
-              && !('propietarioId' in incoming())
-              && profesionalVinculadoNominal(incoming())))
+            && (incoming().tipoPerfil != 'PROFESIONAL' || profesionalExistenteInvitado(incoming()))
             && (
               incoming().tipoPerfil == 'PROFESIONAL'
               || !('propietarioId' in incoming())
@@ -2469,132 +2261,14 @@ service cloud.firestore {
     // Catálogo legible durante el registro público; la escritura es interna.
     // =========================================================================
     match /profesionales/{profesionalId} {
-      // R-2/R-3 (cierre 2026-10-14): lectura ACOTADA (ya no pública).
-      //  · Personal interno: catálogo completo.
-      //  · Propietario: el catálogo público (`esPrivado == false`) y SUS privados
-      //    (`creadoPorPropietarioId` = su titularidad). Sin lectura anónima ni de inquilinos.
-      // Las consultas del propietario deben filtrar por igualdad (`esPrivado == false` o
-      // `creadoPorPropietarioId == pid`). Los documentos sin `esPrivado` booleano se corrigen con
-      // scripts/migrar-cierre-seguridad-ia.mts antes de publicar esta regla.
-      allow get: if isStaff() || (isPropietarioRole()
-        && (resource.data.creadoPorPropietarioId == myPropId() || resource.data.esPrivado == false));
-      allow list: if isStaff()
-        || (isPropietarioRole() && resource.data.esPrivado == false)
-        || (isPropietarioRole() && resource.data.creadoPorPropietarioId == myPropId());
+      allow read: if true;
       // BLOQUE E (reconciliado): el inquilino no escribe en el catálogo.
       // INTEGRACIÓN PR4 (2026-09-25): se conserva la escritura staff
       // canónica (el propietario/gestor gestiona sus profesionales via
       // handleSaveProfesional; restringir update a master+ficha propia
       // rompería ese flujo). Re-endurecer exige una vía de delegación.
-      // R-3: el titular crea y edita SOLO sus profesionales (`creadoPorPropietarioId` = su titularidad).
-      allow create: if isStaff() || (isPropietarioRole() && incoming().creadoPorPropietarioId == myPropId());
-      // P3 (trazabilidad documental): `creadoPorPropietarioId` es la clave de
-      // ámbito de los documentos del profesional (subcolección y Storage). El
-      // personal no administrativo (p. ej. un PROFESIONAL) conserva la edición
-      // de la ficha pero ya NO puede reasignar ese ámbito a otra cartera.
-      allow update: if (isStaff() && (esAdminInmuebles() || mismoCampoOpcional('creadoPorPropietarioId'))) || (isPropietarioRole()
-        && resource.data.creadoPorPropietarioId == myPropId() && incoming().creadoPorPropietarioId == myPropId());
+      allow create, update: if isStaff();
       allow delete: if isMasterAdmin();
-
-      // =======================================================================
-      // P3 — DOCUMENTOS ACREDITATIVOS DEL PROFESIONAL (metadatos documentales).
-      // Mismo sistema que `documentos_patrimoniales` (BLOQUE 6): metadatos con
-      // huella SHA-256 + binario privado en Storage
-      // `profesionales/{id}/documentos/{documentoId}/{nombreStorage}`.
-      // Ámbito resuelto EN CADA acceso (no se almacena ni se confía en la UI):
-      //  · administración (master/ADMINISTRADOR): todo;
-      //  · el propio profesional (espejo veraz con profesionalId == id): lee y sube;
-      //  · cartera del titular que lo creó (`creadoPorPropietarioId` de la ficha):
-      //    titular y gestor de cartera completa L/E leen; titular y gestor E suben;
-      //    sólo titular/administración eliminan.
-      // Conocer IDs o rutas no autoriza. Sin borrado físico del metadato.
-      // =======================================================================
-      match /documentos_profesionales/{documentoId} {
-        function fichaProf() {
-          return get(/databases/$(database)/documents/profesionales/$(profesionalId)).data;
-        }
-        function pidFichaProf() {
-          return ('creadoPorPropietarioId' in fichaProf() && fichaProf().creadoPorPropietarioId is string
-            && fichaProf().creadoPorPropietarioId.size() > 0) ? fichaProf().creadoPorPropietarioId : '';
-        }
-        function soyEseProfesional() {
-          return isProfesionalRole() && 'profesionalId' in me() && myProfId() == profesionalId;
-        }
-        function docProfLectura() {
-          return esAdminInmuebles() || soyEseProfesional()
-            || (pidFichaProf() != '' && activeUser() && pidEnAmbitoLectura(pidFichaProf()));
-        }
-        function docProfEscritura() {
-          return esAdminInmuebles() || soyEseProfesional()
-            || (pidFichaProf() != '' && activeUser() && pidEnAmbitoEscritura(pidFichaProf()));
-        }
-        function docProfBorrado() {
-          return esAdminInmuebles() || (pidFichaProf() != '' && ownsPropietario(pidFichaProf()));
-        }
-        function formaDocProf(d) {
-          return d.keys().hasOnly([
-            'id', 'profesionalId', 'tipo', 'nombre', 'nombreStorage', 'mimeType', 'tamanoBytes',
-            'sha256', 'storagePath', 'fechaIncorporacion', 'actorId', 'actorNombre', 'version',
-            'sustituyeA', 'estado', 'motivoError', 'actualizadoEl', 'eliminadoEl'
-          ])
-          && d.id == documentoId && documentoId.matches('^dpr_[a-f0-9]{64}$')
-          && d.profesionalId == profesionalId
-          && d.tipo in ['SEGURO_RC', 'ALTA_IAE', 'PREVENCION_RIESGOS', 'CERTIFICADO_CONTRATISTA', 'TITULO_OFICIAL', 'OTRO']
-          && d.nombre is string && d.nombre.size() > 0 && d.nombre.size() <= 200
-          && d.nombreStorage is string && d.nombreStorage.matches('^[A-Za-z0-9][A-Za-z0-9._-]{0,149}$')
-          && d.mimeType in ['application/pdf', 'image/jpeg', 'image/png', 'image/webp']
-          && d.tamanoBytes is int && d.tamanoBytes > 0 && d.tamanoBytes <= 20971520
-          && d.sha256 is string && d.sha256.matches('^[a-f0-9]{64}$')
-          && d.storagePath == 'profesionales/' + profesionalId + '/documentos/' + documentoId + '/' + d.nombreStorage
-          && d.fechaIncorporacion is string && d.actorNombre is string
-          && d.version is int && d.version > 0;
-        }
-        function sustitucionDocProfValida(d) {
-          return (!('sustituyeA' in d) && d.version == 1)
-            || (d.sustituyeA is string && d.sustituyeA != documentoId
-              && exists(/databases/$(database)/documents/profesionales/$(profesionalId)/documentos_profesionales/$(d.sustituyeA))
-              && get(/databases/$(database)/documents/profesionales/$(profesionalId)/documentos_profesionales/$(d.sustituyeA)).data.profesionalId == profesionalId
-              && get(/databases/$(database)/documents/profesionales/$(profesionalId)/documentos_profesionales/$(d.sustituyeA)).data.estado == 'DISPONIBLE'
-              && d.version == get(/databases/$(database)/documents/profesionales/$(profesionalId)/documentos_profesionales/$(d.sustituyeA)).data.version + 1);
-        }
-        function soloCambian(claves) {
-          return request.resource.data.diff(resource.data).affectedKeys().hasOnly(claves);
-        }
-        function motivoErrorValido() {
-          return !('motivoError' in request.resource.data)
-            || request.resource.data.motivoError in ['SUBIDA_FALLIDA', 'OBJETO_AUSENTE', 'INTEGRIDAD_DISCREPANTE'];
-        }
-        // Carga/recuperación: PENDIENTE|ERROR → DISPONIBLE|ERROR|PENDIENTE.
-        // Pérdida detectada: DISPONIBLE → ERROR_STORAGE (no se oculta tras metadatos).
-        function transicionCargaProf() {
-          return ((resource.data.estado in ['PENDIENTE_STORAGE', 'ERROR_STORAGE']
-                && request.resource.data.estado in ['DISPONIBLE', 'ERROR_STORAGE', 'PENDIENTE_STORAGE'])
-              || (resource.data.estado == 'DISPONIBLE' && request.resource.data.estado == 'ERROR_STORAGE'
-                && 'motivoError' in request.resource.data))
-            && soloCambian(['estado', 'actualizadoEl', 'motivoError'])
-            && (request.resource.data.estado == 'ERROR_STORAGE' || !('motivoError' in request.resource.data))
-            && motivoErrorValido();
-        }
-        function transicionBorradoProf() {
-          return docProfBorrado()
-            && ((resource.data.estado in ['DISPONIBLE', 'PENDIENTE_STORAGE', 'ERROR_STORAGE']
-                 && request.resource.data.estado == 'PENDIENTE_ELIMINACION'
-                 && soloCambian(['estado', 'actualizadoEl']))
-              || (resource.data.estado == 'PENDIENTE_ELIMINACION'
-                 && request.resource.data.estado == 'ELIMINADO'
-                 && soloCambian(['estado', 'eliminadoEl', 'actualizadoEl'])));
-        }
-
-        allow get, list: if docProfLectura();
-        // El actor registrado es la identidad autenticada (no falsificable).
-        allow create: if docProfEscritura() && formaDocProf(request.resource.data)
-          && request.resource.data.estado == 'PENDIENTE_STORAGE'
-          && request.resource.data.actorId == request.auth.uid
-          && !('motivoError' in request.resource.data)
-          && sustitucionDocProfValida(request.resource.data);
-        allow update: if docProfEscritura() && (transicionCargaProf() || transicionBorradoProf());
-        allow delete: if false; // tombstone conservado; sólo se borra el binario.
-      }
     }
 
     // =========================================================================
@@ -2659,11 +2333,7 @@ service cloud.firestore {
     match /especialidades/{especialidadId} {
       allow read: if true;
       // BLOQUE E (reconciliado): el inquilino no escribe en el catálogo.
-      // R-3: el titular crea y edita SOLO las especialidades que él creó (`creadoPorUid`).
-      allow create: if isStaff() || (isPropietarioRole() && incoming().creadoPorUid == request.auth.uid);
-      allow update: if isStaff() || (isPropietarioRole()
-        && resource.data.creadoPorUid == request.auth.uid && incoming().creadoPorUid == request.auth.uid);
-      allow delete: if isStaff() || (isPropietarioRole() && resource.data.creadoPorUid == request.auth.uid);
+      allow write: if isStaff();
     }
 
     // =========================================================================
@@ -2671,16 +2341,7 @@ service cloud.firestore {
     // =========================================================================
     match /audit_logs/{auditId} {
       allow read: if isMasterAdmin();
-      // P0.2.8 — sigue siendo append-only, pero un usuario YA NO puede
-      // escribir un registro de auditoría atribuido a OTRO correo. Se admiten
-      // los registros automáticos sin autor declarado (`usuarioEmail` ausente
-      // o vacío) que genera el transporte de diagnóstico.
-      allow create: if isSignedIn() && (
-        isMasterAdmin()
-        || !('usuarioEmail' in incoming())
-        || incoming().usuarioEmail == ''
-        || incoming().usuarioEmail == authEmail()
-      );
+      allow create: if isSignedIn();
       allow update, delete: if false;
     }
 
@@ -2702,8 +2363,7 @@ service cloud.firestore {
       }
       allow get: if isSignedIn() && (isMasterAdmin() || notifDelUsuario());
       // BLOQUE E (reconciliado): el inquilino no lista notificaciones GAP 1.
-      // R-3: el titular lista SUS notificaciones (`propietarioId` propio) por consulta demostrable.
-      allow list: if isStaff() || (isPropietarioRole() && 'propietarioId' in resource.data && resource.data.propietarioId == myPropId());
+      allow list: if isStaff();
       allow create: if isSignedIn() && (isMasterAdmin() || notifDelUsuarioIncoming());
       allow update: if isSignedIn() && (isMasterAdmin() || (
         notifDelUsuario() &&
@@ -2771,14 +2431,32 @@ service cloud.firestore {
       function movimientoVisible(d) {
         return movimientoEsMio(d) || ('inmuebleId' in d && myInmuebleIds().hasAny([d.inmuebleId]));
       }
+      function sinSecretosBancarios() {
+        return !(
+          'credentials' in incoming() ||
+          'apiKey' in incoming() ||
+          'accessToken' in incoming() ||
+          'psd2' in incoming() ||
+          'ibanSecreto' in incoming() ||
+          'tokenBancario' in incoming() ||
+          'password' in incoming() ||
+          'secret' in incoming() ||
+          'clave' in incoming()
+        );
+      }
       allow get: if isMasterAdmin() || (isPropietarioRole() && movimientoVisible(existing()));
       allow list: if isMasterAdmin() || (isPropietarioRole() && movimientoEsMio(resource.data));
-      // E-07/importación manual cerrada provisionalmente por decisión conservadora.
-      // Parsers conservados en código; ningún cliente puede crear/alterar movimientos.
-      // La comprobación `sinSecretosBancarios()` se retiró de este bloque: al no
-      // poder crearse ni modificarse documentos aquí, era inalcanzable, y la
-      // consola de Firebase RECHAZA publicar un ruleset con funciones sin usar.
-      allow create, update: if false;
+      allow create: if isMasterAdmin() || (
+        isPropietarioRole()
+        && 'propietarioId' in incoming() && incoming().propietarioId == myPropId()
+        && 'idMovimiento' in incoming() && incoming().idMovimiento is string
+        && 'hashIdempotencia' in incoming()
+      ) && sinSecretosBancarios();
+      allow update: if isMasterAdmin() || (
+        isPropietarioRole()
+        && 'propietarioId' in existing() && existing().propietarioId == myPropId()
+        && 'propietarioId' in incoming() && incoming().propietarioId == myPropId()
+      ) && sinSecretosBancarios();
       allow delete: if isMasterAdmin();
     }
 
@@ -2788,54 +2466,28 @@ service cloud.firestore {
       }
       function sinSecretosBancarios() {
         return !(
-          'credentials' in incoming() || 'apiKey' in incoming() || 'accessToken' in incoming()
-          || 'psd2' in incoming() || 'ibanSecreto' in incoming() || 'tokenBancario' in incoming()
-          || 'password' in incoming() || 'secret' in incoming()
+          'credentials' in incoming() ||
+          'apiKey' in incoming() ||
+          'accessToken' in incoming() ||
+          'psd2' in incoming() ||
+          'ibanSecreto' in incoming() ||
+          'tokenBancario' in incoming() ||
+          'password' in incoming() ||
+          'secret' in incoming()
         );
-      }
-      function actorEnAmbito(pid) {
-        return isMasterAdmin() || (isPropietarioRole() && myPropId() == pid);
-      }
-      function eventoPostDecision() {
-        return 'ultimoEventoId' in incoming() && incoming().ultimoEventoId is string
-          && existsAfter(/databases/$(database)/documents/eventos_conciliacion_bancaria/$(incoming().propietarioId + '_' + incoming().ultimoEventoId))
-          && getAfter(/databases/$(database)/documents/eventos_conciliacion_bancaria/$(incoming().propietarioId + '_' + incoming().ultimoEventoId)).data.propuestaId == incoming().id
-          && getAfter(/databases/$(database)/documents/eventos_conciliacion_bancaria/$(incoming().propietarioId + '_' + incoming().ultimoEventoId)).data.movimientoId == incoming().movimientoId
-          && getAfter(/databases/$(database)/documents/eventos_conciliacion_bancaria/$(incoming().propietarioId + '_' + incoming().ultimoEventoId)).data.estadoNuevo == incoming().estado
-          && getAfter(/databases/$(database)/documents/eventos_conciliacion_bancaria/$(incoming().propietarioId + '_' + incoming().ultimoEventoId)).data.revision == incoming().revision;
-      }
-      function transicionConciliacionPermitida() {
-        let ev = getAfter(/databases/$(database)/documents/eventos_conciliacion_bancaria/$(incoming().propietarioId + '_' + incoming().ultimoEventoId)).data;
-        return ev.estadoAnterior == existing().estado
-          && ev.estadoNuevo == incoming().estado
-          && ev.actorUid == request.auth.uid
-          && ev.motivo == incoming().motivoDecision
-          && ev.revision == existing().revision + 1
-          && incoming().historial.size() == existing().historial.size() + 1
-          && incoming().historial[incoming().historial.size() - 1].id == ev.id
-          && incoming().historial[incoming().historial.size() - 1].actorUid == request.auth.uid
-          && incoming().historial[incoming().historial.size() - 1].motivo == ev.motivo
-          && ((ev.accion == 'CONCILIAR' && ['PENDIENTE', 'PROPUESTO', 'CONFIRMADO'].hasAny([existing().estado]) && incoming().estado == 'CONCILIADO')
-            || (ev.accion == 'RECHAZAR' && ['PENDIENTE', 'PROPUESTO', 'CONFIRMADO'].hasAny([existing().estado]) && incoming().estado == 'RECHAZADO')
-            || (ev.accion == 'REVERSAR' && existing().estado == 'CONCILIADO' && incoming().estado == 'REVERSADO')
-            || (ev.accion == 'CORREGIR' && existing().estado == 'CONCILIADO' && incoming().estado == 'CONCILIADO'));
       }
       allow get: if isMasterAdmin() || (isPropietarioRole() && conciliacionEsMia(existing()));
       allow list: if isMasterAdmin() || (isPropietarioRole() && conciliacionEsMia(resource.data));
-      // Importación/propuestas nuevas cerradas hasta autorización formal y E2E.
-      allow create: if false;
-      allow update: if conciliacionEsMia(existing())
-        && actorEnAmbito(existing().propietarioId)
-        && incoming().propietarioId == existing().propietarioId
-        && incoming().id == existing().id
-        && incoming().movimientoId == existing().movimientoId
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'estado', 'revision', 'ultimoEventoId', 'motivoDecision', 'historial', 'ambigua',
-          'importeCandidato', 'diferenciaImporte', 'esDiscrepancia', 'confianza', 'puntuacion',
-          'factores', 'aplicado', 'fechaConfirmacion', 'confirmadoPor', 'fechaRechazo', 'rechazadoPor',
-          'fechaReversion', 'revertidoPor', 'motivoReversion', 'candidato'
-        ])
-        && eventoPostDecision() && transicionConciliacionPermitida() && sinSecretosBancarios();
+      allow create: if isMasterAdmin() || (
+        isPropietarioRole()
+        && 'propietarioId' in incoming() && incoming().propietarioId == myPropId()
+        && 'movimientoId' in incoming() && incoming().movimientoId is string
+      ) && sinSecretosBancarios();
+      allow update: if isMasterAdmin() || (
+        isPropietarioRole()
+        && 'propietarioId' in existing() && existing().propietarioId == myPropId()
+        && 'propietarioId' in incoming() && incoming().propietarioId == myPropId()
+      ) && sinSecretosBancarios();
       allow delete: if isMasterAdmin();
     }
 
@@ -2843,80 +2495,29 @@ service cloud.firestore {
       function importacionEsMia(d) {
         return 'propietarioId' in d && d.propietarioId == myPropId();
       }
+      function sinSecretosBancarios() {
+        return !(
+          'credentials' in incoming() ||
+          'apiKey' in incoming() ||
+          'accessToken' in incoming() ||
+          'psd2' in incoming() ||
+          'tokenBancario' in incoming() ||
+          'password' in incoming() ||
+          'secret' in incoming()
+        );
+      }
       allow get: if isMasterAdmin() || (isPropietarioRole() && importacionEsMia(existing()));
       allow list: if isMasterAdmin() || (isPropietarioRole() && importacionEsMia(resource.data));
-      // Sin importación autorizada, ningún cliente crea o cambia cabeceras de import.
-      // Igual que en `movimientos_bancarios`: `sinSecretosBancarios()` se retiró por
-      // ser código muerto (la consola rechaza publicar funciones sin usar).
-      allow create, update: if false;
+      allow create: if isMasterAdmin() || (
+        isPropietarioRole()
+        && 'propietarioId' in incoming() && incoming().propietarioId == myPropId()
+      ) && sinSecretosBancarios();
+      allow update: if isMasterAdmin() || (
+        isPropietarioRole()
+        && 'propietarioId' in existing() && existing().propietarioId == myPropId()
+        && 'propietarioId' in incoming() && incoming().propietarioId == myPropId()
+      ) && sinSecretosBancarios();
       allow delete: if isMasterAdmin();
-    }
-
-    // Eventos P3: append-only, actor autenticado y mismo commit que la propuesta.
-    match /eventos_conciliacion_bancaria/{eventoDocId} {
-      function actorEnAmbito(pid) {
-        return isMasterAdmin() || (isPropietarioRole() && myPropId() == pid);
-      }
-      function propuestaAntes() {
-        return get(/databases/$(database)/documents/conciliaciones_bancarias/$(incoming().propietarioId + '_' + incoming().propuestaId)).data;
-      }
-      function propuestaDespues() {
-        return getAfter(/databases/$(database)/documents/conciliaciones_bancarias/$(incoming().propietarioId + '_' + incoming().propuestaId)).data;
-      }
-      function estadoEventoCoherente() {
-        return ((incoming().accion == 'CONCILIAR'
-            && ['PENDIENTE', 'PROPUESTO', 'CONFIRMADO'].hasAny([incoming().estadoAnterior])
-            && incoming().estadoNuevo == 'CONCILIADO')
-          || (incoming().accion == 'RECHAZAR'
-            && ['PENDIENTE', 'PROPUESTO', 'CONFIRMADO'].hasAny([incoming().estadoAnterior])
-            && incoming().estadoNuevo == 'RECHAZADO')
-          || (incoming().accion == 'REVERSAR'
-            && incoming().estadoAnterior == 'CONCILIADO' && incoming().estadoNuevo == 'REVERSADO')
-          || (incoming().accion == 'CORREGIR'
-            && incoming().estadoAnterior == 'CONCILIADO' && incoming().estadoNuevo == 'CONCILIADO'));
-      }
-      allow get: if isMasterAdmin() || (isPropietarioRole() && 'propietarioId' in existing() && existing().propietarioId == myPropId());
-      allow list: if isMasterAdmin() || (isPropietarioRole() && 'propietarioId' in resource.data && resource.data.propietarioId == myPropId());
-      allow create: if actorEnAmbito(incoming().propietarioId)
-        && !exists(/databases/$(database)/documents/eventos_conciliacion_bancaria/$(eventoDocId))
-        && incoming().id is string && eventoDocId == incoming().propietarioId + '_' + incoming().id
-        && incoming().actorUid == request.auth.uid
-        && incoming().motivo is string && incoming().motivo.size() >= 5 && incoming().motivo.size() <= 500
-        && incoming().operacionId is string
-        && exists(/databases/$(database)/documents/conciliaciones_bancarias/$(incoming().propietarioId + '_' + incoming().propuestaId))
-        && exists(/databases/$(database)/documents/importaciones_bancarias/$(incoming().propietarioId + '_' + incoming().evidenciaImportacionId))
-        && get(/databases/$(database)/documents/importaciones_bancarias/$(incoming().propietarioId + '_' + incoming().evidenciaImportacionId)).data.propietarioId == incoming().propietarioId
-        && get(/databases/$(database)/documents/importaciones_bancarias/$(incoming().propietarioId + '_' + incoming().evidenciaImportacionId)).data.hashFichero == incoming().evidenciaHashFichero
-        && get(/databases/$(database)/documents/importaciones_bancarias/$(incoming().propietarioId + '_' + incoming().evidenciaImportacionId)).data.idsMovimientosNuevos.hasAny([incoming().movimientoId])
-        && exists(/databases/$(database)/documents/movimientos_bancarios/$(incoming().movimientoDocId))
-        && get(/databases/$(database)/documents/movimientos_bancarios/$(incoming().movimientoDocId)).data.propietarioId == incoming().propietarioId
-        && get(/databases/$(database)/documents/movimientos_bancarios/$(incoming().movimientoDocId)).data.idMovimiento == incoming().movimientoId
-        && get(/databases/$(database)/documents/movimientos_bancarios/$(incoming().movimientoDocId)).data.idImportacion == incoming().evidenciaImportacionId
-        && propuestaAntes().propietarioId == incoming().propietarioId
-        && propuestaAntes().movimientoId == incoming().movimientoId
-        && propuestaAntes().estado == incoming().estadoAnterior
-        && propuestaDespues().estado == incoming().estadoNuevo
-        && propuestaDespues().ultimoEventoId == incoming().id
-        && propuestaDespues().revision == incoming().revision
-        && propuestaDespues().historial.size() == propuestaAntes().historial.size() + 1
-        && propuestaDespues().historial[propuestaDespues().historial.size() - 1].id == incoming().id
-        && propuestaDespues().historial[propuestaDespues().historial.size() - 1].actorUid == request.auth.uid
-        && propuestaDespues().historial[propuestaDespues().historial.size() - 1].motivo == incoming().motivo
-        && estadoEventoCoherente()
-        && (incoming().accion != 'CONCILIAR' || (
-          propuestaDespues().candidato.propietarioId == incoming().propietarioId
-          && propuestaDespues().candidato.inmuebleId is string
-          && ((propuestaDespues().importeMovimiento >= 0 && propuestaDespues().candidato.tipo == 'COBRO')
-            || (propuestaDespues().importeMovimiento < 0 && propuestaDespues().candidato.tipo == 'GASTO'))
-          && incoming().candidatoNuevoId == propuestaDespues().candidato.tipo + ':' + propuestaDespues().candidato.id
-        ))
-        && incoming().keys().hasOnly([
-          'id', 'propietarioId', 'propuestaId', 'movimientoId', 'accion', 'fecha', 'actorUid',
-          'actorUsuarioId', 'motivo', 'estadoAnterior', 'estadoNuevo', 'candidatoAnteriorId',
-          'candidatoNuevoId', 'operacionId', 'revision', 'evidenciaImportacionId', 'evidenciaHashFichero', 'movimientoDocId'
-        ])
-        && incoming().evidenciaHashFichero is string && incoming().evidenciaHashFichero.size() == 64;
-      allow update, delete: if false;
     }
 
     // =========================================================================
@@ -3555,26 +3156,6 @@ service cloud.firestore {
           ? incoming().version == existing().version
           : incoming().version >= existing().version;
       }
-      // H-03 — La evidencia de firma sólo la escribe el SERVIDOR. El navegador
-      // no puede cambiar `firmas`, `estadoFirma` ni `fechaFirma`, ni declarar un
-      // acta FIRMADA (o CERRADA sin estar ya firmada): eso permitía fabricar una
-      // firma sin OTP. El servidor de firma escribe con credencial de servicio y
-      // no pasa por estas reglas.
-      function evidenciaFirmaSoloServidor() {
-        return incoming().firmas == existing().firmas
-          && incoming().estadoFirma == existing().estadoFirma
-          && (('fechaFirma' in incoming()) == ('fechaFirma' in existing()))
-          && (!('fechaFirma' in existing()) || incoming().fechaFirma == existing().fechaFirma)
-          && !(incoming().estado == 'FIRMADA' && existing().estado != 'FIRMADA')
-          && !(incoming().estado == 'CERRADA' && !(existing().estado in ['FIRMADA', 'CERRADA']));
-      }
-      // H-03 — Tampoco se puede nacer con firmas ni con estado de firma cerrado.
-      function altaSinEvidenciaDeFirma() {
-        return 'firmas' in incoming()
-          && incoming().firmas.size() == 0
-          && (!('estadoFirma' in incoming()) || incoming().estadoFirma == 'PENDIENTE')
-          && !('fechaFirma' in incoming());
-      }
       function esTransicionFirmadaACerrada() {
         // Única transición permitida desde FIRMADA: → CERRADA, misma versión, sin cambios críticos
         return existing().estado == 'FIRMADA'
@@ -3622,7 +3203,6 @@ service cloud.firestore {
         && estadoValido()
         && incoming().estado == 'BORRADOR'
         && 'version' in incoming() && incoming().version >= 1
-        && altaSinEvidenciaDeFirma()
       ) && sinSecretosActa();
 
       allow update: if isMasterAdmin() || (
@@ -3633,7 +3213,6 @@ service cloud.firestore {
         && versionIncrementoValido()
         && noModificacionSilenciosaFirmada()
         && estadoValido()
-        && evidenciaFirmaSoloServidor()
       ) && sinSecretosActa();
 
       allow delete: if isMasterAdmin();
@@ -3654,36 +3233,18 @@ service cloud.firestore {
       }
       allow get: if isMasterAdmin() || (isPropietarioRole() && evidenciaVisible(existing()));
       allow list: if isMasterAdmin() || (isPropietarioRole() && evidenciaEsMia(resource.data));
-      // P3: la referencia documental no puede apuntar a un objeto de otro
-      // expediente: la ruta debe ser `actas_fotos/{ownerId}/{actaId}/{fichero}`
-      // y el acta debe existir con el mismo titular e inmueble.
-      function evidenciaVinculadaASuActa(d) {
-        return d.storagePath is string
-          && d.storagePath.split('/').size() == 4
-          && d.storagePath.split('/')[0] == 'actas_fotos'
-          && d.storagePath.split('/')[1] == d.ownerId
-          && d.storagePath.split('/')[2] == d.actaId
-          && exists(/databases/$(database)/documents/actas/$(d.actaId))
-          && get(/databases/$(database)/documents/actas/$(d.actaId)).data.ownerId == d.ownerId
-          && get(/databases/$(database)/documents/actas/$(d.actaId)).data.propertyId == d.propertyId
-          && (!('sha256' in d) || (d.sha256 is string && d.sha256.matches('^[a-f0-9]{64}$')));
-      }
       allow create: if isMasterAdmin() || (
         isPropietarioRole()
         && 'ownerId' in incoming() && incoming().ownerId == myPropId()
         && 'actaId' in incoming() && incoming().actaId is string
         && 'propertyId' in incoming() && incoming().propertyId is string
         && 'storagePath' in incoming()
-        && evidenciaVinculadaASuActa(incoming())
       ) && sinBase64();
       allow update: if isMasterAdmin() || (
         isPropietarioRole()
         && 'ownerId' in existing() && existing().ownerId == myPropId()
         && 'ownerId' in incoming() && incoming().ownerId == myPropId()
         && 'actaId' in incoming() && incoming().actaId == existing().actaId
-        // P3: ni la ruta del objeto ni su huella se reasignan tras el alta.
-        && incoming().storagePath == existing().storagePath
-        && (('sha256' in incoming() ? incoming().sha256 : '') == ('sha256' in existing() ? existing().sha256 : ''))
       ) && sinBase64();
       allow delete: if isMasterAdmin() || (
         isPropietarioRole()
@@ -3718,17 +3279,36 @@ service cloud.firestore {
     }
 
     match /actas_otp/{otpId} {
-      // H-07 — El OTP es material del SERVIDOR, no del navegador.
-      // ===========================================================
-      // Antes el cliente creaba el documento (con su hash), lo leía para mostrar
-      // el estado, lo actualizaba al fallar y podía fijar `estado`/`usado`. Con
-      // eso la "validación" era una decisión del propio interesado.
-      // Ahora: generación, entrega, intentos y consumo ocurren en las rutas
-      // /api/actas/otp/* con credencial de servicio (no pasan por reglas). El
-      // navegador NO crea, NO modifica, NO borra y NO puede listar hashes; sólo
-      // el master conserva lectura de diagnóstico.
-      allow get, list: if isMasterAdmin();
-      allow create, update, delete: if false;
+      function otpEsMio(d) {
+        return 'ownerId' in d && d.ownerId == myPropId();
+      }
+      function sinSecretoPlanoExcesivo() {
+        // No permitir almacenamiento de codigo en texto plano salvo temporal controlado.
+        // codigoPlainTemporal (solo canal MANUAL, entrega en persona por personal interno)
+        // se permite SOLO mientras el OTP sigue ACTIVO y sin usar, o si se envía null
+        // (limpieza obligatoria tras uso/expiración).
+        return !('codigo' in incoming() && incoming().codigo.size() > 0) // nunca campo 'codigo' plano
+          && !('plain' in incoming())
+          && (!('codigoPlainTemporal' in incoming())
+              || incoming().codigoPlainTemporal == null
+              || (incoming().estado == 'ACTIVO' && incoming().usado == false));
+      }
+      allow get: if isMasterAdmin() || (isPropietarioRole() && otpEsMio(existing()));
+      allow list: if isMasterAdmin() || (isPropietarioRole() && otpEsMio(resource.data));
+      allow create: if isMasterAdmin() || (
+        isPropietarioRole()
+        && 'ownerId' in incoming() && incoming().ownerId == myPropId()
+        && 'actaId' in incoming() && incoming().actaId is string
+        && 'firmaId' in incoming() && incoming().firmaId is string
+        && 'codigoHash' in incoming()
+      ) && sinSecretoPlanoExcesivo();
+      allow update: if isMasterAdmin() || (
+        isPropietarioRole()
+        && 'ownerId' in existing() && existing().ownerId == myPropId()
+        && 'ownerId' in incoming() && incoming().ownerId == myPropId()
+        && 'actaId' in incoming() && incoming().actaId == existing().actaId
+      ) && sinSecretoPlanoExcesivo();
+      allow delete: if isMasterAdmin();
     }
 
     // =========================================================================
@@ -3870,7 +3450,7 @@ service cloud.firestore {
         && (cmd.accion != 'ANOTAR' || (opTexto(cmd.texto) && cmd.clase in ['DIAGNOSTICO','ACTUACION','COMUNICACION','NOTA']))
         && (cmd.accion != 'ASOCIAR_FACTURA' || e.get('presupuestoId',null) == cmd.get('presupuestoId',b.get('presupuestoId',null)));
     }
-    function opEconomia(e,r) {
+    function opEconomia(p,e,r) {
       return (!(e.tipo in ['presupuesto','factura']) || (e.moneda == 'EUR' && e.importeCentimos is int && e.importeCentimos >= 0 && e.conceptos is list && e.conceptos.size()>0
         && 'proveedorId' in e
         && (e.vinculo == null ? e.tipo == 'factura' : !('reparacionId' in e.vinculo) || r.reparacion.proveedorId == e.proveedorId)))
@@ -3889,10 +3469,10 @@ service cloud.firestore {
         : tipo == 'factura' ? {'REGISTRADA': ['ANULADA'], 'ANULADA': []}[estado]
         : [];
     }
-    function opAbierta(e, existe) {
-      return existe && ((e.tipo == 'averia' && !(e.estado in ['RESUELTA','CANCELADA'])) || (e.tipo == 'reparacion' && !(e.estado in ['FINALIZADA','CANCELADA']))) ? 1 : 0;
+    function opAbierta(e) {
+      return e != null && ((e.tipo == 'averia' && !(e.estado in ['RESUELTA','CANCELADA'])) || (e.tipo == 'reparacion' && !(e.estado in ['FINALIZADA','CANCELADA']))) ? 1 : 0;
     }
-    function opUso(e, existe) { return existe && e.tipo == 'reparacion' && e.estado in ['EN_CURSO','FINALIZADA'] ? 1 : 0; }
+    function opUso(e) { return e != null && e.tipo == 'reparacion' && e.estado in ['EN_CURSO','FINALIZADA'] ? 1 : 0; }
     function opContador(antes, despues, clave, delta) {
       return clave == '' ? despues == antes : despues.diff(antes).affectedKeys().hasOnly([clave])
         && despues.get(clave,0) == antes.get(clave,0) + delta && despues.get(clave,0) >= 0;
@@ -3900,22 +3480,20 @@ service cloud.firestore {
     function opContadores(a, n, v) {
       let e = v.despues;
       let b = v.antes;
-      let existeAntes = v.existeAntes;
-      let delta = opAbierta(e,true)-opAbierta(b,existeAntes);
+      let delta = opAbierta(e)-opAbierta(b);
       return opContador(a.get('abiertasPorIncidencia',{}),n.abiertasPorIncidencia,e.get('incidenciaId',''),delta)
         && opContador(a.get('abiertasPorAveria',{}),n.abiertasPorAveria,e.tipo == 'reparacion' ? e.get('averiaId','') : '',delta)
-        && opContador(a.get('presupuestosEnUso',{}),n.presupuestosEnUso,e.tipo == 'reparacion' ? e.get('presupuestoId','') : '',opUso(e,true)-opUso(b,existeAntes));
+        && opContador(a.get('presupuestosEnUso',{}),n.presupuestosEnUso,e.tipo == 'reparacion' ? e.get('presupuestoId','') : '',opUso(e)-opUso(b));
     }
-    function opInvariantes(e, h, r) {
+    function opInvariantes(p, e, h, r) {
       return (!(e.tipo == 'incidencia' && e.estado in ['RESUELTA','CERRADA','CANCELADA']) || h.abiertasPorIncidencia.get(e.id,0) == 0)
         && (!(e.tipo == 'averia' && e.estado in ['RESUELTA','CANCELADA']) || h.abiertasPorAveria.get(e.id,0) == 0)
         && (!(e.tipo == 'presupuesto' && e.estado == 'CANCELADO') || h.presupuestosEnUso.get(e.id,0) == 0)
-        && (!(e.tipo in ['averia','reparacion'] && opAbierta(e,true) == 1) || !(r.incidencia.estado in ['CERRADA','CANCELADA']))
+        && (!(e.tipo in ['averia','reparacion'] && opAbierta(e) == 1) || !(r.incidencia.estado in ['CERRADA','CANCELADA']))
         && (!(e.tipo == 'reparacion' && e.estado == 'FINALIZADA') || (e.fechaInicio is string && e.fechaFin is string && e.fechaFin >= e.fechaInicio && e.resultado is string && e.resultado.size()>0 && e.costeCentimos is int && e.costeCentimos >= 0));
     }
-    function opCambio(p, e, b, existeB, cmd, i, r) {
-      let cambios = e.diff(b).affectedKeys();
-      return !existeB ? cmd.accion == 'CREAR' && e.version == 1 && opInicial(e) && e.get('documentoIds',[]) == []
+    function opCambio(p, e, b, cmd, i, cambios, r) {
+      return b == null ? cmd.accion == 'CREAR' && e.version == 1 && opInicial(e) && e.get('documentoIds',[]) == []
         : cmd.accion != 'CREAR' && e.id == b.id && e.tipo == b.tipo && e.creadoEn == b.creadoEn && e.version == b.version + 1
         && e.get('ambito',null) == b.get('ambito',null) && e.get('propietarioId',null) == b.get('propietarioId',null)
         && e.get('incidenciaId',null) == b.get('incidenciaId',null) && e.get('averiaId',null) == b.get('averiaId',null)
@@ -3938,21 +3516,20 @@ service cloud.firestore {
     // Acoplamiento bidireccional: un incremento observable obliga a escribir el otro
     // documento en este commit. Su allow se evalúa entonces; getAfter solo no bastaría.
     // La cabecera valida CAS/contadores; la entidad valida UNA vez el evento completo.
-    function opCabeceraValida(p, existeA, a, n) {
+    function opCabeceraValida(p, a, n) {
       return n.keys().hasOnly(['propietarioId','revision','ultimoEventoId','abiertasPorIncidencia','abiertasPorAveria','presupuestosEnUso'])
         && n.propietarioId == p && n.revision is int
-        && n.revision == (existeA ? a.revision : 0) + 1
+        && n.revision == (a == null ? 0 : a.revision) + 1
         && opCabeceraEnlazada(p,a,n);
     }
     function opCabeceraEnlazada(p, a, n) {
       let audit = getAfter(/databases/$(database)/documents/audit_logs/$(n.ultimoEventoId)).data;
       let path = opEntidad(p,audit.detalles.tipo,audit.detalles.entidadId);
-      let existeVieja = exists(path);
-      let vieja = existeVieja ? get(path).data : {};
+      let vieja = exists(path) ? get(path).data : null;
       let fila = getAfter(path).data;
       return fila.auditId == n.ultimoEventoId && fila.registro.version is int
-        && fila.registro.version == (existeVieja ? vieja.registro.version : 0) + 1
-        && opContadores(a,n,{'antes':existeVieja ? vieja.registro : {},'existeAntes':existeVieja,'despues':fila.registro})
+        && fila.registro.version == (vieja == null ? 0 : vieja.registro.version) + 1
+        && opContadores(a == null ? {} : a,n,{'antes':vieja == null ? null : vieja.registro,'despues':fila.registro})
         && (audit.accion in ['OPERACIONES_ANOTAR','OPERACIONES_VINCULAR_DOCUMENTO'] || !('presupuestoId' in fila.registro)
           || opPresupuestoEnlazado(p,fila.registro,audit.detalles.inmuebleId));
     }
@@ -3973,33 +3550,30 @@ service cloud.firestore {
             && q.vinculo.get('reparacionId',e.id) == e.id))
         && (e.tipo != 'reparacion' || !(e.estado in ['EN_CURSO','FINALIZADA']) || q.estado == 'APROBADO');
     }
-    function opFilaAutorizada(p, key, fila, existeVieja, vieja) {
+    function opFilaAutorizada(p, key, fila, vieja) {
       let c = me();
       return (isMasterAdmin() || opAcceso(p,c,true))
         && fila.keys().hasOnly(['registro','auditId','versiones']) && key == fila.registro.tipo + '~' + fila.registro.id
-        && opFilaValida(p,fila,existeVieja,vieja,c.usuarioId);
+        && opFilaValida(p,fila,vieja,c.usuarioId);
     }
-    function opFilaValida(p, fila, existeVieja, vieja, usuarioId) {
+    function opFilaValida(p, fila, vieja, usuarioId) {
       let path = /databases/$(database)/documents/operaciones/$(p);
-      let existeAnterior = exists(path);
-      let anterior = existeAnterior ? get(path).data : {};
+      let anterior = exists(path) ? get(path).data : null;
       let h = getAfter(path).data;
       let auditPath = /databases/$(database)/documents/audit_logs/$(fila.auditId);
-      return h.revision is int && h.revision == (existeAnterior ? anterior.revision : 0) + 1
+      return h.revision is int && h.revision == (anterior == null ? 0 : anterior.revision) + 1
         // El audit debe nacer en el mismo commit, no reutilizar uno autenticado previo.
         && !exists(auditPath)
-        && opEventoValido(p,fila.auditId,getAfter(auditPath).data,h,fila,{'existe':existeVieja,'vieja':vieja},usuarioId);
+        && opEventoValido(p,fila.auditId,getAfter(auditPath).data,h,fila,vieja,usuarioId);
     }
-    function opEventoValido(p, id, data, h, fila, prev, usuarioId) {
-      let existeVieja = prev.existe;
-      let vieja = prev.vieja;
+    function opEventoValido(p, id, data, h, fila, vieja, usuarioId) {
       let e = fila.registro;
       let version = fila.versiones[fila.versiones.size()-1];
       let cmd = version.comando;
-      let antes = existeVieja ? vieja.registro : {};
+      let antes = vieja == null ? null : vieja.registro;
       let d = data.detalles;
       let campos = opCampos(e.tipo);
-      let cambios = e.diff(antes).affectedKeys();
+      let cambios = antes == null ? null : e.diff(antes).affectedKeys();
       return data.keys().hasOnly(['id','usuarioId','usuarioEmail','usuarioNombre','accion','descripcion','fechaHora','entidadAfectada','idAfectado','resultado','detalles','registradoEn'])
         && e.tipo in ['incidencia','averia','reparacion','proveedor','equipo','garantia','presupuesto','factura','documento'] && e.version is int
         && cmd.accion in ['CREAR','MODIFICAR','CAMBIAR_ESTADO','ANOTAR','VINCULAR_DOCUMENTO','ASOCIAR_FACTURA']
@@ -4014,31 +3588,31 @@ service cloud.firestore {
         && h.ultimoEventoId == id && cmd.revisionEsperada == h.revision - 1
         && fila.auditId == id && version.registro == e && version.ambito == {'propietarioId':p,'inmuebleId':data.idAfectado}
         && version.keys().hasOnly(['ambito','comando','registro'])
-        && fila.versiones == (existeVieja ? vieja.versiones : []).concat([version])
-        && e.actualizadoEn == cmd.fecha && (existeVieja || e.creadoEn == cmd.fecha)
+        && fila.versiones == (vieja == null ? [] : vieja.versiones).concat([version])
+        && e.actualizadoEn == cmd.fecha && (antes != null || e.creadoEn == cmd.fecha)
         && (e.tipo == 'proveedor' ? e.propietarioId == p : e.ambito == version.ambito)
         && opActual(p,data.idAfectado)
         && opEsquema(e,campos) && opComando(e,antes,cmd,campos,cambios)
-        && opDominio(p,e,antes,existeVieja,cmd,data.idAfectado,h);
+        && opDominio(p,e,antes,cmd,data.idAfectado,cambios,h);
     }
     // Solo después de autorización, envelope, esquema y comando: cargar una vez, validar sin I/O.
-    function opDominio(p, e, antes, existeAntes, cmd, i, h) {
+    function opDominio(p, e, antes, cmd, i, cambios, h) {
       let r = opReferencias(p,e,cmd);
       return (cmd.accion in ['ANOTAR','VINCULAR_DOCUMENTO'] || opRelaciones(p,e,i,r))
-        && opCambio(p,e,antes,existeAntes,cmd,i,r)
-        && (cmd.accion in ['ANOTAR','VINCULAR_DOCUMENTO'] || (opInvariantes(e,h,r) && opEconomia(e,r)));
+        && opCambio(p,e,antes,cmd,i,cambios,r)
+        && (cmd.accion in ['ANOTAR','VINCULAR_DOCUMENTO'] || (opInvariantes(p,e,h,r) && opEconomia(p,e,r)));
     }
     // El match /audit_logs canónico de este archivo ya codifica el contrato B literal:
     // create autenticado, read solo master, update/delete false (append-only).
     match /operaciones/{propietarioId} {
       allow read: if opLectura(propietarioId);
       allow create, update: if opEscritura(propietarioId)
-        && opCabeceraValida(propietarioId,resource != null,resource == null ? {} : resource.data,incoming());
+        && opCabeceraValida(propietarioId,resource == null ? null : resource.data,incoming());
       allow delete: if false;
       match /entidades/{entidadKey} {
         allow read: if opLectura(propietarioId);
         allow create, update: if isSignedIn()
-          && opFilaAutorizada(propietarioId,entidadKey,incoming(),resource != null,resource == null ? {} : resource.data);
+          && opFilaAutorizada(propietarioId,entidadKey,incoming(),resource == null ? null : resource.data);
         allow delete: if false;
       }
     }

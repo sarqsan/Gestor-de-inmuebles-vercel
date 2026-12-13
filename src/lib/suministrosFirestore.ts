@@ -25,8 +25,7 @@ import {
   onSnapshot,
   Unsubscribe,
 } from 'firebase/firestore';
-// AG-03.2: motor mediado por el servidor (autoriza contra la base Firestore con nombre).
-import { ref, uploadBytes, getDownloadURL, deleteObject } from './custodiaDocumental/almacenServidor';
+import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 import { db, storage, saveAuditLogFirestore, subscribeColeccionPorAmbito, type DataAccessScope } from './firebase';
 import { reportarErrorLectura } from '../estadoDatos/canalIncidencias';
 import type {

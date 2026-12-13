@@ -4,7 +4,6 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { resolve, dirname, relative, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { baseDeRama, leerManifiesto, ficheroConParche } from '../../../../tests/helpers/custodia-rama.mjs';
 import demoConfig from '../demo/vite.config.mjs';
 
 const modulo = fileURLToPath(new URL('../', import.meta.url));
@@ -57,90 +56,62 @@ test('estilos y HTML no cargan recursos remotos', () => {
   }
 });
 
-// CUSTODIA — la base se CALCULA, no se escribe a mano.
-// ---------------------------------------------------------------------------
-// La guardia histórica fijaba f782e53 (un ancestro 147 commits anterior a main)
-// y se omitía cuando ese commit no era resoluble: con un clon superficial pasaba
-// en verde sin comprobar nada. Ahora:
-//   · la base es `merge-base` con main (`tests/helpers/custodia-rama.mjs`), así
-//     que la guardia mide exactamente lo que esta rama cambia respecto a main;
-//   · si no hay base verificable, la guardia FALLA (nunca se omite);
-//   · el manifiesto `custodia-parche-p0.json` declara la superficie exacta y el
-//     parche byte a byte de los ficheros compartidos (package.json, lockfile y
-//     reglas), de modo que cualquier cambio no declarado rompe la custodia;
-//   · si la rama parte de otra base (p. ej. main después de la fusión) se pasa a
-//     modo invariante: los ficheros compartidos deben seguir intactos.
-const CUSTODIA_P0 = leerManifiesto(new URL('./custodia-parche-p0.json', import.meta.url));
-let custodiaMemo;
-function custodia() {
-  custodiaMemo ??= baseDeRama(repo, CUSTODIA_P0);
-  return custodiaMemo;
+// Reconciliación Arena B + Arena C: comparación desde el commit exacto de Arena B
+// previo a la integración (incluye las modificaciones B ya validadas y separa el
+// diff entrante de C). Se mantienen las mismas guardas estrictas de superficie,
+// custodia byte a byte y dependencias; no se excluyen archivos añadidos por C.
+const BASE_INTEGRACION = '46bb9f79b43949d833acf00e9557e575769d039a';
+// BLOQUE 5 — CUSTODIA: la base histórica puede no existir en este clon
+// (incidencia de infraestructura/custodia, no del bloque). La reconciliación usa
+// el padre exacto de Arena B como baseline verificable; no se omiten archivos y
+// los archivos productivos patrimoniales siguen comparándose byte a byte. El
+// registro de custodia se fija por hash tras actualizar la superficie B+C.
+const REFERENCIA_LOCAL_BLOQUE_5 = '46bb9f79b43949d833acf00e9557e575769d039a';
+function existeCommit(sha) {
+  try { execFileSync('git', ['cat-file', '-e', `${sha}^{commit}`], { cwd: repo }); return true; } catch { return false; }
 }
-const ficheroConParcheRevisado = (path) => ficheroConParche(CUSTODIA_P0, custodia().sha, path, repo);
-// La base del manifiesto es la de la rama que lo generó. Si la rama parte de
-// otra base, la custodia byte a byte NO puede aplicarse: se degrada a invariantes
-// y se AVISA en voz alta, porque una guardia que se relaja en silencio es
-// exactamente el fallo que esta cabecera documenta.
-function sinCambios(sha, path) {
-  return execFileSync('git', ['diff', '--name-only', sha, '--', path], { cwd: repo, encoding: 'utf8' }).trim() === '';
-}
-function avisoModoInvariante() {
-  const { sha, ref, modo, estricto } = custodia();
-  if (estricto) return false;
-  if (custodia().avisado) return true;
-  custodia().avisado = true;
-  console.warn(`[custodia] base de la rama ${sha.slice(0, 7)} (${modo} con ${ref}) ≠ base del manifiesto ${CUSTODIA_P0.base.slice(0, 7)}: `
-    + 'se aplican invariantes (los ficheros compartidos deben seguir intactos). Para custodia byte a byte, regenera `custodia-parche-p0.json` con la base actual.');
-  return true;
-}
-// Ficheros compartidos que el manifiesto fija byte a byte.
-const FICHEROS_DEL_PARCHE = ['package.json', 'package-lock.json', 'firestore.rules'];
-// Artefactos locales que no forman parte del árbol versionado (un enlace a
-// `node_modules/` no lo cubre `.gitignore`, que espera un directorio).
-const SIN_SEGUIMIENTO_IGNORADO = /^(node_modules|\.env.*|dist|coverage|\.vercel)(\/|$)/;
-function sinSeguimientoPermitido(ejecutar) {
-  return ejecutar('ls-files', '--others', '--exclude-standard').split('\n').filter(Boolean)
-    .filter((path) => !SIN_SEGUIMIENTO_IGNORADO.test(path));
+function referenciaCustodia(base) {
+  if (existeCommit(base)) return { sha: base, historica: true };
+  if (existeCommit(REFERENCIA_LOCAL_BLOQUE_5)) return { sha: REFERENCIA_LOCAL_BLOQUE_5, historica: false };
+  return null;
 }
 
-test('dependencias y lockfile solo cambian en el parche revisado de la rama', async () => {
+test('dependencias y lockfile siguen exactamente como en la base conocida', async () => {
   const { execFileSync } = await import('node:child_process');
-  const ejecutar = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' });
-
-  // (1) `package.json` y `package-lock.json`: igualdad BYTE A BYTE con la base más
-  // el parche revisado (scripts P0/doctor y `overrides.dompurify`). Ni una línea
-  // más puede diferir: tocar una dependencia sin declararla hace fallar la guardia.
-  const invariante = avisoModoInvariante();
-  for (const fichero of ['package.json', 'package-lock.json']) {
-    if (invariante) {
-      assert.ok(sinCambios(custodia().sha, fichero),
-        `${fichero} cambiado sin manifiesto: actualiza custodia-parche-p0.json con la base de esta rama`);
+  for (const file of ['package.json', 'package-lock.json', 'bun.lock']) {
+    let base;
+    try {
+      base = execFileSync('git', ['show', `${BASE_INTEGRACION}:${file}`], { cwd: repo });
+    } catch {
+      continue; // el fichero no existe en la base: nada que comparar
+    }
+    if (file !== 'package.json') {
+      assert.deepEqual(readFileSync(resolve(repo, file)), base, `${file} modificado`);
       continue;
     }
-    assert.equal(readFileSync(resolve(repo, fichero), 'utf8'), ficheroConParcheRevisado(fichero),
-      `${fichero}: distinto del parche revisado (dependencias o scripts no declarados)`);
-  }
-
-  // (2) Ninguna dependencia ni metadato cambia: el parche solo añade tres runners
-  // y la sobreescritura de seguridad de DOMPurify.
-  const actualPackage = JSON.parse(readFileSync(resolve(repo, 'package.json'), 'utf8'));
-  const basePackage = JSON.parse(ejecutar('show', `${custodia().sha}:package.json`));
-  assert.deepEqual(actualPackage.dependencies, basePackage.dependencies, 'dependencias alteradas');
-  assert.deepEqual(actualPackage.devDependencies, basePackage.devDependencies, 'devDependencies alteradas');
-  assert.deepEqual(actualPackage.overrides, { dompurify: '^3.4.17' },
-    'la única sobreescritura admitida es el parche de seguridad de DOMPurify');
-  const scriptsAnadidos = Object.keys(actualPackage.scripts).filter((k) => !(k in basePackage.scripts));
-  const RUNNERS_ADMITIDOS = ['doctor', 'test', 'typecheck', 'verificar:produccion'];
-  // Siempre: solo pueden APARECER esos tres runners (ninguno más, y ninguno de
-  // los scripts existentes puede reescribirse). Con la base del manifiesto, además
-  // se exige que estén los tres: esa es la superficie exacta revisada.
-  assert.deepEqual(scriptsAnadidos.filter((k) => !RUNNERS_ADMITIDOS.includes(k)), [],
-    'solo se admiten los runners P0 añadidos; ningún otro script nuevo');
-  // Cuántos runners son «nuevos» depende de la base del manifiesto (si la base ya
-  // los incluye, no hay ninguno nuevo). Lo que NO depende de la base es que no
-  // pueda aparecer ningún otro script ni reescribirse uno existente.
-  for (const clave of Object.keys(basePackage.scripts)) {
-    assert.equal(actualPackage.scripts[clave], basePackage.scripts[clave], `script reescrito: ${clave}`);
+    // La reconciliación añade únicamente los runners reproducibles de B5/B7;
+    // no admite cambios de paquetes, dependencias, metadatos ni scripts previos.
+    const actualPackage = JSON.parse(readFileSync(resolve(repo, file), 'utf8'));
+    const basePackage = JSON.parse(base.toString('utf8'));
+    const { scripts: actualScripts, ...actualRest } = actualPackage;
+    const { scripts: baseScripts, ...baseRest } = basePackage;
+    assert.deepEqual(actualRest, baseRest, 'solo pueden cambiar los scripts B5/B7');
+    // BLOQUE 12 · A-05: los runners oficiales de las suites `.mjs` (Tipo A) y las
+    // dos guardias de auditoría. La garantía sigue siendo la misma: `package.json`
+    // SOLO añade scripts, no puede borrar ni reescribir ninguna línea base (se
+    // verifica con `git diff --numstat`: borrados = 0) y ninguna dependencia,
+    // metadato o script previo puede cambiar.
+    assert.deepEqual(actualScripts, {
+      ...baseScripts,
+      'test:bloque-5': 'tsx scripts/test-bloque-5.ts',
+      'test:bloque-7': 'tsx scripts/test-bloque-7.ts',
+      'test:operaciones': 'node --import tsx --test "src/features/operaciones/tests/*.test.mjs"',
+      'test:patrimonial': 'node --import tsx --test "src/features/patrimonial/tests/*.test.mjs"',
+      'test:integracion': 'npm run test:operaciones && npm run test:patrimonial',
+      'test:emulador:operaciones': 'node --import tsx --test src/features/operaciones/tests/emulator/operaciones.emulator.mjs',
+      'auditoria:repositorio': 'tsx scripts/guardia-a04-repositorio.mts',
+      'auditoria:reglas:matriz': 'tsx scripts/diagnostico-b12-list.mts',
+    }, 'package.json solo añade los runners de B5/B7 y los de A-05/auditoría (sin borrados)');
   }
 });
 
@@ -291,6 +262,7 @@ const SUPERFICIE_BLOQUES_POST_B = [
   'src/components/ComparadorCandidatos.tsx',
   'src/components/ConfiguracionAseguradorasModal.tsx',
   'src/components/ConfirmDeleteModal.tsx',
+  'src/components/ConfirmWhatsappSentModal.tsx',
   'src/components/CrearAgendaVisitasModal.tsx',
   'src/components/CrearEnlaceSolicitudModal.tsx',
   'src/components/CrearSolicitudDocModal.tsx',
@@ -419,239 +391,75 @@ const SUPERFICIE_BLOQUES_POST_B = [
   'src/patrimonial/PantallaPatrimonial.tsx',
   'docs/DICTAMEN-PRE-MERGE-FINAL.md', // §11 de la orden final: dictamen pre-merge
 ];
-
-// Integración selectiva de la sesión 2026-10-17. Excepciones por ruta exacta:
-// P1/DEC-01 (avisos y canal retirado), P2/P4 (API/UI con dobles), IA por titular,
-// P3 solo dominio de preview/matching sin UI, persistencia ni Rules, y los docs
-// de auditoría. Las pruebas focales constan en el registro; test 88 mantiene el
-// bloqueo byte-a-byte de Rules y no autoriza su publicación.
-const SUPERFICIE_SESION_AUDITADA = [
-  // P1/DEC-01 — tests/notificaciones*, seguimiento, SMTP y financiación: 136/136.
-  'server/notificaciones/repositorioNotificacionesFirestore.ts',
-  'server/notificaciones/rutasCronAvisos.ts',
-  'src/components/sections/PreseleccionadosSection.tsx',
-  'src/lib/bandejaAvisos.ts',
-  'src/notificaciones/canales.ts',
-  'src/notificaciones/dispatcher.ts',
-  'src/notificaciones/resolucion.ts',
-  'src/seguimiento/incidencias.ts',
-  'src/types/morosidad.ts',
-  'src/types/notificaciones.ts',
-  'src/utils/documentTemplates.ts',
-  'src/utils/morosidad/puenteGAP1.ts',
-  'tests/financiacion.test.ts',
-  'tests/notificaciones-fase-a.test.ts',
-  'tests/notificaciones.test.ts',
-  'tests/seguimiento-incidencias.test.ts',
-  'tests/smtp-aceptacion-regresion.test.ts',
-  // P2/P4 — justified-storage/rent services and UI; no external persistence claim.
-  'server.ts',
-  'server/titularidades/googleBackend.ts',
-  'server/actualizacionRenta/rutasActualizacionRenta.test.ts',
-  'server/actualizacionRenta/rutasActualizacionRenta.ts',
-  'server/actualizacionRenta/servicioActualizacionRenta.test.ts',
-  'server/actualizacionRenta/servicioActualizacionRenta.ts',
-  'server/cobros/almacenGoogleStorage.test.ts',
-  'server/cobros/almacenGoogleStorage.ts',
-  'server/cobros/justificantesCobro.test.ts',
-  'server/cobros/justificantesCobro.ts',
-  'server/cobros/rutasJustificantesCobro.ts',
-  'src/components/ActualizacionRentaPreviewPanel.test.tsx',
-  'src/components/ActualizacionRentaPreviewPanel.tsx',
-  'src/components/portal-inquilino/PortalRecibos.tsx',
-  'src/components/portal-inquilino/PresentarJustificanteCobro.ui.test.tsx',
-  'src/components/portal-inquilino/PresentarJustificanteCobro.tsx',
-  'src/components/sections/JustificantesCobroInbox.ui.test.tsx',
-  'src/components/sections/JustificantesCobroInbox.tsx',
-  'src/lib/actualizacionRentaApi.ts',
-  'src/lib/justificantesCobroApi.ts',
-  'src/utils/actualizacionRentaEngine.test.ts',
-  'src/utils/actualizacionRentaEngine.ts',
-  'tests/justificantes-cobro-reglas.test.ts',
-  // IA — contrato/pagador por titular, actor separado; 341/341 con dobles.
-  'firestore.indexes.json',
-  'server/ia/configuracionIA.ts',
-  'server/ia/contextoTitularIA.ts',
-  'server/ia/gobiernoIA.ts',
-  'server/ia/nucleoIA.ts',
-  'server/ia/registroOperacionesIA.ts',
-  'server/ia/validacionEntornoIA.ts',
-  'src/components/ia/PanelGobiernoIA.test.tsx',
-  'src/components/ia/PanelGobiernoIA.tsx',
-  'src/ia/gobiernoIAContrato.ts',
-  'tests/ia-contexto-titular.test.ts',
-  'tests/ia-fase1-arranque-seguro.test.ts',
-  'tests/ia-fase1-integracion-server.test.ts',
-  'tests/ia-fase1-nucleo.test.ts',
-  'tests/ia-fase1-registro-firestore.test.ts',
-  'tests/ia-fase2-aislamiento-usuarios.test.ts',
-  'tests/ia-fase2-bloqueo-consumo.test.ts',
-  'tests/ia-fase2-gobierno-firestore.test.ts',
-  'tests/ia-fase2-gobierno.test.ts',
-  'tests/ia-fase7-gobierno-permisos-costes.test.ts',
-  'tests/ia-fase9-llaves-usuario.test.ts',
-  // P3 solo núcleo de importación/preview y matching; Norma 43 sigue fail-closed.
-  'src/types/conciliacion.ts',
-  'src/tests/tests_conciliacion.ts',
-  'src/utils/conciliacion/conciliacionEngine.ts',
-  'src/utils/conciliacion/csvParser.ts',
-  'src/utils/conciliacion/idempotencia.ts',
-  'src/utils/conciliacion/importEngine.ts',
-  'src/utils/conciliacion/matchingEngine.ts',
-  'src/utils/conciliacion/mt940Parser.ts',
-  'src/utils/conciliacion/norma43Parser.ts',
-  'src/utils/conciliacion/normalizador.ts',
-  'src/utils/conciliacion/ofxParser.ts',
-  'src/utils/conciliacion/validacionExtracto.ts',
-  'tests/conciliacion-legacy.test.ts',
-  'tests/conciliacion-p3.test.ts',
-  // Documentación/custodia y validador estructural del inventario.
-  'docs/COMPROBACION-MAIN-MAPA-2026-10-16.md',
-  'docs/CONTINUIDAD-ARENA.md',
-  'docs/CONTINUIDAD-FASE-A-RONDA-2026-10-16.md',
-  'docs/ESTADO-GIT-ERP.md',
-  'docs/FASE-A-PUESTA-EN-MARCHA-AVISOS.md',
-  'docs/MAPA-MAESTRO-ERP-ACTUAL.md',
-  'docs/PLAN-CAPACIDADES-DECISIONES-2026-10-16.md',
-  'docs/P2-JUSTIFICANTES-COBRO-VALIDACION-LOCAL.md',
-  'docs/P4-ACTUALIZACION-RENTA-VALIDACION-LOCAL.md',
-  'docs/anexos/MAPA-MAESTRO-ERP-INVENTARIO-2026-10-16.md',
-  'docs/anexos/MAPA-MAESTRO-ERP-RAMAS-2026-10-16.md',
-  'scripts/validar-inventario-capacidades.mjs',
-];
 const permitidaPostB = (path) =>
-  SUPERFICIE_BLOQUES_POST_B.some((p) => (p.endsWith('/') ? path.startsWith(p) : path === p))
-  || SUPERFICIE_SESION_AUDITADA.includes(path);
-// DEC-01: WhatsApp está DESCARTADA. Se permite únicamente la baja de este modal
-// concreto y se afirma su ausencia para impedir que vuelva a la superficie activa.
-const ELIMINACIONES_DEC_01 = ['src/components/ConfirmWhatsappSentModal.tsx'];
-// Excepción heredada de UX no convierte estos cambios P3 en integración segura.
-// Mantenerlos locales hasta fixture normativa, emulador/persistencia y dictamen.
-const P3_NO_INTEGRAR_SIN_GUARDIAS = [
-  'firestore.rules',
-  'scripts/test-bloque-b.ts',
-  'scripts/test-bloque-e.ts',
-  'src/components/modals/MorosidadDetalleModal.tsx',
-  'src/components/sections/ConciliacionBancariaSection.tsx',
-  'src/components/sections/FacturaElectronicaB2BPanel.tsx',
-  'src/components/sections/FacturacionSection.tsx',
-  'src/components/sections/MorosidadSection.tsx',
-  'src/components/sections/TesoreriaSection.tsx',
-  'src/lib/conciliacionFirestore.ts',
-  'src/lib/conciliacionSession.ts',
-  'src/tesoreria/conciliacionAdapter.ts',
-  'src/utils/facturaElectronicaB2BEngine.ts',
-  'src/utils/morosidad/compromisos.ts',
-  'src/utils/morosidad/morosidadEngine.test.ts',
-  'src/utils/morosidad/morosidadEngine.ts',
-  'src/utils/morosidad/morosidadStore.ts',
-  'tests/conciliacion-p3-rules.test.ts',
-  'tests/conciliacion-persistencia.test.ts',
-];
-// REBASE A MAIN — dos entradas de la lista P3 cambian respecto a main por motivos
-// que NO son P3 y que están fijados por otra guardia:
-//   · `firestore.rules`: el cierre P0 de `actas_otp` y de la escritura de evidencia
-//     de firma (H-03/H-07). No introduce nada de Norma 43 ni de conciliación, y su
-//     contenido está fijado BYTE A BYTE por el parche revisado (test de reglas).
-//   · `FacturacionSection.tsx`: P1.5-pre, la modalidad fiscal deja de estar
-//     cableada a VERIFACTU y pasa a configuración explícita sin remisión.
-// Cualquier otro fichero P3 sigue bloqueado sin dictamen.
-const P3_REBASADOS_EN_MAIN = {
-  'firestore.rules': 'cierre P0 de actas_otp/evidencia (fijado byte a byte por el parche revisado)',
-  'src/components/sections/FacturacionSection.tsx': 'P1.5-pre: modalidad fiscal configurable, sin remisión por defecto',
-};
+  SUPERFICIE_BLOQUES_POST_B.some((p) => (p.endsWith('/') ? path.startsWith(p) : path === p));
 const permitido = (path) =>
-  PERMITIDOS_INTEGRACION.some((p) => path === p || path.startsWith(p))
-  || permitidaPostB(path) || ELIMINACIONES_DEC_01.includes(path);
+  PERMITIDOS_INTEGRACION.some((p) => path === p || path.startsWith(p)) || permitidaPostB(path);
 
-test('la superficie de la rama es EXACTAMENTE la declarada frente a main', async () => {
+test('ningún archivo productivo difiere de la base fuera de la superficie de integración documentada', async () => {
   const { execFileSync } = await import('node:child_process');
-  const ejecutar = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' });
-  const cambiados = ejecutar('diff', '--name-only', custodia().sha, '--', '.').split('\n').filter(Boolean).sort();
-  const declarados = [...CUSTODIA_P0.superficie].sort();
-  if (!custodia().estricto) {
-    // Rama con otra base (p. ej. main tras la fusión): el manifiesto de esta rama
-    // ya no la describe. Se conservan las comprobaciones independientes de la base
-    // y se exige que el manifiesto se regenere al tocar ficheros compartidos.
-    assert.deepEqual(sinSeguimientoPermitido(ejecutar), [],
-      'hay ficheros sin seguimiento: la superficie debe estar confirmada en Git');
-    const p3 = cambiados.filter((path) => P3_NO_INTEGRAR_SIN_GUARDIAS.includes(path) && !(path in P3_REBASADOS_EN_MAIN));
-    assert.deepEqual(p3, [], `P3 no integrada: ${p3.join(', ')}`);
-    assert.ok(ELIMINACIONES_DEC_01.every((path) => !existsSync(resolve(repo, path))), 'DEC-01: WhatsApp no debe reaparecer');
-    return;
-  }
-  // Igualdad EXACTA en los dos sentidos: ningún fichero sin declarar (drift) y
-  // ningún fichero declarado que ya no cambie (manifiesto obsoleto).
-  assert.deepEqual(cambiados, declarados,
-    `superficie distinta del manifiesto: sobran=[${cambiados.filter((f) => !declarados.includes(f)).join(', ')}] faltan=[${declarados.filter((f) => !cambiados.includes(f)).join(', ')}]`);
-  assert.deepEqual(sinSeguimientoPermitido(ejecutar), [],
-    'hay ficheros sin seguimiento: la superficie debe estar confirmada en Git');
-  const p3Pendiente = cambiados.filter((path) => P3_NO_INTEGRAR_SIN_GUARDIAS.includes(path) && !(path in P3_REBASADOS_EN_MAIN));
-  assert.deepEqual(p3Pendiente, [], `P3 no integrada: falta Norma 43 normativa, emulador/persistencia y dictamen: ${p3Pendiente.join(', ')}`);
-  assert.ok(ELIMINACIONES_DEC_01.every((path) => !existsSync(resolve(repo, path))), 'DEC-01: WhatsApp no debe reaparecer');
-  for (const ruta of declarados) {
-    assert.doesNotMatch(ruta, /^(dist|node_modules)\//, `artefacto de build en la superficie: ${ruta}`);
+  const exclusiones = [...PERMITIDOS_INTEGRACION, ...SUPERFICIE_BLOQUES_POST_B].map((p) => `:!${p.replace(/\/$/, '')}`);
+  const diff = execFileSync('git', [
+    'diff', '--name-only', BASE_INTEGRACION, '--', '.', ...exclusiones,
+  ], { cwd: repo, encoding: 'utf8' });
+  assert.equal(diff.trim(), '');
+  const sinSeguimiento = execFileSync('git', ['ls-files', '--others', '--exclude-standard'], { cwd: repo, encoding: 'utf8' });
+  assert.ok(sinSeguimiento.trim().split('\n').filter(Boolean).every(permitido));
+  // Guardia adicional de la superficie compartida autorizada: solo se admiten
+  // ADICIONES (ninguna línea base se borra ni se reescribe). Se comprueba contra
+  // la referencia verificable disponible, porque la base histórica puede no
+  // existir en este clon (incidencia de infraestructura, no del bloque).
+  const referencia = referenciaCustodia(BASE_INTEGRACION);
+  assert.ok(referencia, 'CUSTODIA: no hay referencia verificable (base histórica ni commit de partida del bloque)');
+  for (const ficheroCompartido of ['package.json']) {
+    const [adiciones, borrados] = execFileSync('git', ['diff', '--numstat', referencia.sha, '--', ficheroCompartido], { cwd: repo, encoding: 'utf8' }).trim().split(/\s+/);
+    assert.equal(Number(borrados || 0), 0, `${ficheroCompartido} solo admite adiciones (añadido=${adiciones || 0})`);
   }
 });
 
-test('BLOQUES 10-12 (rebasado a main): reglas byte a byte con parche revisado, sin borrados y con API preservada', async () => {
+// ---------------------------------------------------------------------------
+// BLOQUES 10, 11 y 12 — invariantes de custodia que NO se relajan:
+//   · las reglas de seguridad no cambian (ni se relajan ni se endurecen);
+//   · no se borra ni renombra ningún fichero de la base;
+//   · los ficheros compartidos sólo admiten adiciones puras;
+//   · ningún símbolo exportado de los servicios compartidos desaparece.
+// La superficie de la lista anterior se amplía con los ficheros REALMENTE
+// revisados en esos bloques (declarados uno a uno), no con directorios amplios.
+// ---------------------------------------------------------------------------
+test('BLOQUES 10-12: reglas byte a byte, sin borrados y con API de servicios preservada', async () => {
   const { execFileSync } = await import('node:child_process');
-  const referencia = custodia();
+  const referencia = referenciaCustodia(BASE_INTEGRACION);
   assert.ok(referencia, 'CUSTODIA: no hay referencia verificable (base histórica ni commit de partida del bloque)');
   const ejecutar = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' });
 
-  // (1) DEC-01: comprobar primero la baja exacta y que no se renombró otra ruta.
-  // Así esta regresión sigue ejecutándose aunque el gate de Rules P3 continúe rojo.
-  // DEC-01 ya está integrado en main: la retirada del modal WhatsApp forma parte
-  // de la base. Respecto a main, esta rama no elimina ningún fichero, y la
-  // ausencia del modal se sigue exigiendo (más arriba) para que no reaparezca.
-  const borrados=ejecutar('diff', '--diff-filter=D', '--name-only', referencia.sha, '--', '.').trim().split('\n').filter(Boolean);
-  assert.deepEqual(borrados, [], 'esta rama no elimina ficheros respecto a main');
-  assert.equal(ejecutar('diff', '--diff-filter=R', '--name-only', referencia.sha, '--', '.').trim(), '', 'hay ficheros renombrados desde la base del checkout');
-
-  // (2) Reglas de seguridad: `storage.rules` idéntico a la base y `firestore.rules`
-  // igual a la base MÁS el parche revisado (cierre de `actas_otp` y
-  // `evidenciaFirmaSoloServidor`, H-03/H-07). La comparación sigue siendo binaria:
-  // cualquier otra modificación de reglas hace fallar la guardia.
-  assert.ok(readFileSync(resolve(repo, 'storage.rules')).equals(
-    Buffer.from(ejecutar('show', `${referencia.sha}:storage.rules`), 'utf8')),
-    'storage.rules: las reglas no pueden cambiar sin dictamen');
-  if (avisoModoInvariante()) {
-    assert.ok(sinCambios(referencia.sha, 'firestore.rules'),
-      'firestore.rules cambiado sin manifiesto: actualiza custodia-parche-p0.json con la base de esta rama');
-  } else {
-    assert.equal(readFileSync(resolve(repo, 'firestore.rules'), 'utf8'),
-      ficheroConParcheRevisado('firestore.rules'),
-      'firestore.rules: distinto del parche revisado (ni relajarse ni endurecerse sin declararlo)');
+  // (1) Reglas de seguridad: idénticas a la base B (comparación por contenido
+  // binario: evita diffs gigantes en el mensaje de fallo).
+  for (const fichero of ['firestore.rules', 'storage.rules']) {
+    const actual = readFileSync(resolve(repo, fichero));
+    const base = Buffer.from(ejecutar('show', `${referencia.sha}:${fichero}`), 'utf8');
+    assert.ok(
+      actual.equals(base),
+      `${fichero}: las reglas no pueden cambiar sin dictamen (ni relajarse ni endurecerse)`
+    );
   }
 
-  // (3) Ficheros compartidos sin cambios respecto a la base (los que sí cambian
-  // quedan fijados por el parche revisado en el test de dependencias).
-  for (const compartido of ['src/types.ts', 'src/main.tsx']) {
-    assert.equal(ejecutar('diff', '--name-only', referencia.sha, '--', compartido).trim(), '',
-      `${compartido} no puede cambiar en esta rama`);
+  // (2) Nada se borra ni se renombra desde la base B.
+  assert.equal(ejecutar('diff', '--diff-filter=D', '--name-only', referencia.sha, '--', '.').trim(), '', 'hay ficheros borrados desde la base B');
+  assert.equal(ejecutar('diff', '--diff-filter=R', '--name-only', referencia.sha, '--', '.').trim(), '', 'hay ficheros renombrados desde la base B');
+
+  // (3) Ficheros compartidos: adiciones puras (0 líneas borradas).
+  for (const compartido of ['src/types.ts', 'package.json', 'src/main.tsx']) {
+    const [adiciones, borrados] = ejecutar('diff', '--numstat', referencia.sha, '--', compartido).trim().split(/\s+/);
+    assert.equal(Number(borrados || 0), 0, `${compartido} solo admite adiciones (añadido=${adiciones || 0})`);
   }
 
   // (4) Los servicios compartidos conservan toda su API exportada.
   const simbolos = (texto) =>
     new Set([...texto.matchAll(/^export\s+(?:async\s+)?(?:function|const|let|class|type|interface|enum)\s+([A-Za-z_$][\w$]*)/gm)].map((m) => m[1]));
-  // RETIRADA REVISADA (no pérdida accidental): el OTP de actas dejó de calcularse
-  // y guardarse en el navegador. Se sirve solo desde el servidor
-  // (`server/actas/servicioOtpActas.ts`, con `server/actas/rutasOtpActas.ts`), de
-  // modo que las funciones cliente serían una segunda vía de emisión y no deben
-  // existir. `tests/acta-otp-entrega.test.tsx` exige además su ausencia.
-  const RETIRADOS_OTP_CLIENTE = ['getOtpActaFirestore', 'saveOtpActaFirestore', 'subscribeOtpPorActa'];
   for (const fichero of ['src/lib/firebase.ts', 'src/lib/suministrosFirestore.ts', 'src/lib/firebaseActas.ts', 'src/lib/firebaseInversion.ts']) {
     const base = simbolos(ejecutar('show', `${referencia.sha}:${fichero}`));
     const actual = simbolos(readFileSync(resolve(repo, fichero), 'utf8'));
-    let eliminados = [...base].filter((s) => !actual.has(s));
-    if (fichero === 'src/lib/firebaseActas.ts') {
-      // El OTP ya no se calcula ni se guarda en el navegador: cualquier otra
-      // exportación que desaparezca sigue haciendo fallar la guardia.
-      assert.deepEqual(eliminados.filter((s) => !RETIRADOS_OTP_CLIENTE.includes(s)), [],
-        `${fichero}: solo se admite la retirada del OTP de cliente`);
-      eliminados = [];
-    }
+    const eliminados = [...base].filter((s) => !actual.has(s));
     assert.deepEqual(eliminados, [], `${fichero}: API histórica eliminada`);
   }
 });

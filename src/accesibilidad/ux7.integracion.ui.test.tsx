@@ -182,20 +182,15 @@ describe('UX-7 · guardas sobre el árbol real', () => {
       }
     }
 
-    // 105: el inventario original UX-7 (104) más el modal P5 de escaneo OCR, cubierto por el hook.
-    // El antiguo modal de WhatsApp sigue retirado; `BajaInmuebleModal` permanece incluido.
+    // 105: incluye la capa de `BajaInmuebleModal` (baja patrimonial), cubierta con el hook.
     expect(total).toBe(105);
     expect(pendientes.sort()).toEqual([
-      'components/DetalleSolicitudDocModal.tsx:885',
+      'components/DetalleSolicitudDocModal.tsx:920',
       'components/PublicPropertyGallery.tsx:150',
       'components/feedback/DialogoConfirmacion.tsx:46',
-      'components/modals/DetalleIncidenciaModal.tsx:2103',
+      'components/modals/DetalleIncidenciaModal.tsx:2106',
       'components/modals/InspeccionFotograficaModal.tsx:601',
-      // P1: la capa del lightbox sigue SIN cubrir por el hook y sigue siendo la
-      // MISMA. Solo cambia su número de línea al crecer el portal del profesional
-      // (circuito, mensajería y evidencias) por encima de ella. La aserción
-      // semántica —qué capas no están cubiertas y cuántas hay— es idéntica.
-      'components/sections/ProfesionalPortalSection.tsx:1490',
+      'components/sections/ProfesionalPortalSection.tsx:1103',
     ]);
   });
 });

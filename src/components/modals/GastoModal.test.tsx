@@ -17,20 +17,6 @@ vi.mock('../../lib/firebase', () => ({
   deleteFacturaGastoStorage: vi.fn(async () => undefined),
 }));
 
-vi.mock('../../lib/expedienteDocumental/gestorFirebase', () => ({
-  descargarDocumentoPatrimonial: vi.fn(async () => ({
-    blob: new Blob(['%PDF-falso'], { type: 'application/pdf' }),
-    nombre: 'factura-expediente.pdf',
-    mimeType: 'application/pdf',
-    verificacion: { estado: 'VERIFICADO' },
-  })),
-}));
-
-import { uploadFacturaGasto } from '../../lib/firebase';
-import { descargarDocumentoPatrimonial } from '../../lib/expedienteDocumental/gestorFirebase';
-import { ErrorCustodiaDocumento, MENSAJES_CUSTODIA } from '../../lib/custodiaDocumental/subidaDirecta';
-import { MENSAJE_GASTO_SIN_FACTURA } from './GastoModal';
-
 import type { Gasto, Inmueble, UsuarioApp } from '../../types';
 import { reiniciarAvisosOperacion } from '../../feedback/canalFeedback';
 import { reiniciarCanalIncidencias } from '../../estadoDatos/canalIncidencias';
@@ -163,102 +149,5 @@ describe('UX-4 · GastoModal', () => {
     await waitFor(() => {
       resolver?.();
     });
-  });
-
-  // -------------------------------------------------------------------------
-  // ORDEN 1 · AG-04 — la factura ya no tiene respaldo efímero: si Storage la
-  // deniega, el gasto queda guardado y el aviso dice EXACTAMENTE eso.
-  // -------------------------------------------------------------------------
-  it('AG-04 · si la factura no se custodia, se informa de que el gasto SÍ se guardó y la factura NO; el modal sigue abierto', async () => {
-    const guardados: Gasto[] = [];
-    const onSave = vi.fn(async (g: Gasto) => {
-      const conTitular = { ...g, propietarioId: g.propietarioId || 'prop_A' };
-      guardados.push(conTitular);
-      return conTitular;
-    });
-    const onClose = vi.fn();
-    vi.mocked(uploadFacturaGasto).mockRejectedValueOnce(new ErrorCustodiaDocumento('SIN_PERMISO'));
-    const { container } = render(
-      <>
-        <AvisosOperacion />
-        <GastoModal inmuebles={[INMUEBLE]} currentUser={USUARIO} onSave={onSave} onClose={onClose} />
-      </>
-    );
-
-    fireEvent.change(screen.getByPlaceholderText('0,00'), { target: { value: '45' } });
-    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
-    const factura = new File([new Uint8Array(10)], 'factura.pdf', { type: 'application/pdf' });
-    fireEvent.change(input, { target: { files: [factura] } });
-    fireEvent.click(screen.getByRole('button', { name: /registrar gasto/i }));
-
-    await waitFor(() => expect(screen.getByTestId('error-persistencia-gasto')).toBeTruthy());
-    const texto = screen.getByTestId('error-persistencia-gasto').textContent ?? '';
-    expect(texto).toContain(MENSAJE_GASTO_SIN_FACTURA);
-    expect(texto).toContain(MENSAJES_CUSTODIA.SIN_PERMISO);
-    expect(texto).not.toMatch(/firebase|storage\/|permission/i);
-    // El aviso NO dice «no se ha podido guardar el gasto» (sería falso) ni «correctamente» (sería falso).
-    expect(screen.getByTestId('aviso-operacion-error').textContent).toContain(MENSAJE_GASTO_SIN_FACTURA);
-    expect(screen.queryByText(/registrado correctamente/i)).toBeNull();
-    expect(onClose).not.toHaveBeenCalled();
-    // El gasto se guardó una vez (sin factura) y no se fabricó ninguna referencia sin custodia.
-    expect(onSave).toHaveBeenCalledTimes(1);
-    expect(guardados[0].justificanteUrl).toBeUndefined();
-    expect(guardados[0].justificantePath).toBeUndefined();
-    expect(uploadFacturaGasto).toHaveBeenCalledWith(guardados[0].id, factura, 'factura.pdf', 'prop_A');
-
-    // Reintento: ahora Storage acepta → se reutiliza el MISMO gasto (nunca se duplica) y se cierra.
-    vi.mocked(uploadFacturaGasto).mockResolvedValueOnce({ url: 'https://storage.example/f.pdf', storagePath: 'gastos_facturas/prop_A/x/1_factura.pdf' });
-    fireEvent.click(screen.getByRole('button', { name: /registrar gasto/i }));
-    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-    const ids = new Set(guardados.map((g) => g.id));
-    expect(ids.size).toBe(1);
-    expect(guardados.at(-1)?.justificantePath).toBe('gastos_facturas/prop_A/x/1_factura.pdf');
-  });
-
-  it('P5.2-D · un gasto OCR muestra su factura del expediente y la descarga verificada', async () => {
-    const createObjectURLPrevio = URL.createObjectURL;
-    const revokePrevio = URL.revokeObjectURL;
-    URL.createObjectURL = vi.fn(() => 'blob:prueba') as typeof URL.createObjectURL;
-    URL.revokeObjectURL = vi.fn() as typeof URL.revokeObjectURL;
-    try {
-      const gastoOcr = {
-        id: 'gas_ocr_1', inmuebleId: 'inm-1', propietarioId: 'prop_A', tipo: 'EXPLOTACION', categoria: 'REPARACION',
-        concepto: 'Reparación de persiana', proveedor: 'ACME SL', importe: 121, estado: 'PENDIENTE',
-        fechaDevengo: '2026-03-14', aCargoDe: 'arrendador', deducible: false, origen: 'FACTURA',
-        createdAt: '2026-03-14T00:00:00.000Z', updatedAt: '2026-03-14T00:00:00.000Z',
-        documento: { id: 'doc_77', nombre: 'factura.pdf', url: '', storagePath: 'inmuebles/inm-1/documentos_patrimoniales/doc_77/factura.pdf' },
-        facturaOcr: { version: 1, sha256Documento: 'c'.repeat(64), claveDeduplicacion: 'k', procesadoEl: '2026-03-14', confianzaOcr: 90, camposReconocidos: {}, camposConfirmados: {}, documentoId: 'doc_77' },
-      } as Gasto;
-      render(
-        <>
-          <AvisosOperacion />
-          <GastoModal gastoParaEditar={gastoOcr} inmuebles={[INMUEBLE]} currentUser={USUARIO} onSave={vi.fn(async (g: Gasto) => g)} onClose={() => undefined} />
-        </>
-      );
-      expect(screen.getByText(/custodiada en el expediente del inmueble \(alta por escáner OCR\)/)).toBeTruthy();
-      fireEvent.click(screen.getByRole('button', { name: /Descargar factura del expediente/ }));
-      await waitFor(() => expect(descargarDocumentoPatrimonial).toHaveBeenCalledWith('inm-1', 'doc_77'));
-    } finally {
-      URL.createObjectURL = createObjectURLPrevio;
-      URL.revokeObjectURL = revokePrevio;
-    }
-  });
-
-  it('P5.3 · si la descarga verificada falla, se muestra error (no éxito ficticio) dentro del modal', async () => {
-    vi.mocked(descargarDocumentoPatrimonial).mockRejectedValueOnce(new Error('El original custodizado no coincide con su huella.'));
-    const gastoOcr = {
-      id: 'gas_ocr_2', inmuebleId: 'inm-1', propietarioId: 'prop_A', tipo: 'EXPLOTACION', categoria: 'REPARACION',
-      concepto: 'Reparación de caldera', proveedor: 'ACME SL', importe: 242, estado: 'PENDIENTE',
-      fechaDevengo: '2026-03-14', aCargoDe: 'arrendador', deducible: false, origen: 'FACTURA',
-      createdAt: '2026-03-14T00:00:00.000Z', updatedAt: '2026-03-14T00:00:00.000Z',
-      documento: { id: 'doc_88', nombre: 'factura.pdf', url: '', storagePath: 'inmuebles/inm-1/documentos_patrimoniales/doc_88/factura.pdf' },
-      facturaOcr: { version: 1, sha256Documento: 'd'.repeat(64), claveDeduplicacion: 'k2', procesadoEl: '2026-03-14', confianzaOcr: 90, camposReconocidos: {}, camposConfirmados: {}, documentoId: 'doc_88' },
-    } as Gasto;
-    render(
-      <GastoModal gastoParaEditar={gastoOcr} inmuebles={[INMUEBLE]} currentUser={USUARIO} onSave={vi.fn(async (g: Gasto) => g)} onClose={() => undefined} />
-    );
-    fireEvent.click(screen.getByRole('button', { name: /Descargar factura del expediente/ }));
-    expect((await screen.findByRole('alert')).textContent).toMatch(/no coincide con su huella/);
-    expect(screen.queryByText(/Documento verificado y descargado/)).toBeNull();
   });
 });

@@ -1,4 +1,3 @@
-import { esEmailMaster } from './lib/masterAdmin';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { UserPlus, X } from 'lucide-react';
 import {
@@ -40,24 +39,20 @@ import {
   RolDefinicion,
   TrabajoProfesional,
 } from './types';
-// P0.1: los estados iniciales ya NO son los datos de demostración de
-// `mockData`; `estadoInicial` los deja vacíos salvo flag explícito.
-// H-11: la caché de cartera en `localStorage` es OPT-IN (VITE_CACHE_LOCAL_ENABLED).
-import { leerCacheLocal, guardarCacheLocal } from './lib/cacheLocal';
 import {
-  inicialPropietarios,
-  inicialCandidatos,
-  inicialInmuebles,
-  inicialSolicitudes,
-  inicialInvitaciones,
-  inicialSlots,
-  inicialSolicitudesDoc,
-  inicialContratos,
-  inicialAseguradoras,
-  inicialSolicitudesSeguro,
-  inicialGmailConfig,
-  inicialPerfilUsuario,
-} from './data/estadoInicial';
+  INITIAL_CANDIDATOS,
+  INITIAL_INMUEBLES,
+  INITIAL_PROPIETARIOS,
+  INITIAL_USER_PROFILE,
+  INITIAL_SOLICITUDES,
+  INITIAL_INVITACIONES,
+  INITIAL_VISIT_SLOTS,
+  INITIAL_SOLICITUDES_DOC,
+  INITIAL_CONTRATOS,
+  INITIAL_ASEGURADORAS,
+  INITIAL_SOLICITUDES_SEGURO,
+  INITIAL_GMAIL_CONFIG,
+} from './data/mockData';
 import { generarInformeInteligente } from './utils/reportGenerator';
 import {
   obtenerTodosCobros,
@@ -106,7 +101,6 @@ import {
   subscribeAuditLogs,
   subscribeModulosConfig,
   saveInmuebleFirestore,
-  saveInmuebleOrdinarioFirestore,
   registrarAuditoriaFirestore,
   saveCandidatoFirestore,
   deleteCandidatoFirestore,
@@ -122,7 +116,6 @@ import {
   saveSolicitudDocFirestore,
   deleteSolicitudDocFirestore,
   saveContratoFirestore,
-  materializarPeriodosCobroFirestore,
   persistirTransicionAlquilerFirestore,
   deleteContratoFirestore,
   saveGastoFirestore,
@@ -152,30 +145,18 @@ import {
   saveAuditLogFirestore,
   saveModulosConfigFirestore,
 } from './lib/firebase';
-import { guardarGastoVerificado, eliminarGastoVerificado } from './lib/gastosPersistenciaVerificada';
 import { avisarOperacion } from './feedback/canalFeedback';
 import { darDeBajaInmuebleFirestore } from './lib/bajaPatrimonialInmuebleFirestore';
 import { puedeDarDeBajaInmueble, puedeLeerTitularidadesInmueble, tieneEscrituraInmueble, type AmbitoEscrituraInmuebles } from './utils/permisosInmueble';
 import { aplicarBajaAlEstado, etiquetaMotivoBaja, inmueblesOperativos } from './utils/bajaPatrimonialInmueble';
 import type { SolicitudBaja } from './utils/cicloPatrimonialEngine';
 import { procesarSnapshotInmuebles } from './lib/snapshotInmueblesCache';
-import { procesarSnapshotCandidatos } from './lib/snapshotCandidatosCache';
-import {
-  crearGestorGuardadoContratos,
-  huellaContrato,
-  type EstadoGuardado,
-} from './lib/guardadoContratoAutomatico';
-import { escriturasPorDiferencia } from './lib/contratoTransaccion';
+import { esUsuarioMaster } from './lib/adminUsuarios';
 import { ambitosInmueblesParcialesActivosDe, inmueblesParcialesActivosDe, inmueblesParcialesEscrituraDe, propietariosGestionadosDe } from './lib/carterasGestion';
 import { detectarCambioTitularidad } from './lib/titularidadInmueble';
-import { fusionarEdicionOrdinaria } from './lib/edicionOrdinariaInmueble';
 import { asignarTitularesAlta, type TitularesAltaInmueble } from './lib/altaInmuebleTitulares';
 import { guardarTitularidad } from './lib/titularidadesFirestore';
-import { transmitirInmuebleFirestore } from './lib/transmisionPatrimonialFirestore';
-import type { PeticionTransmision, ResultadoTransmision } from './lib/transmisionPatrimonialFirestore';
-import { generarTokenCapacidad, resolverTokensPublicos } from './lib/tokensPublicos';
-import { registrarSolicitudPublica } from './lib/solicitudPublica';
-import { crearSolicitudPublicaPorToken } from './lib/portalPublico';
+import { resolverTokensPublicos } from './lib/tokensPublicos';
 import {
   persistirMejorEsfuerzo,
   planificarAltaCandidato,
@@ -200,9 +181,9 @@ import { CrearAgendaVisitasModal } from './components/CrearAgendaVisitasModal';
 import {
   adaptarFichaAInmuebleVista,
   cargarFichaPublicaPorToken,
+  getFichaPublicaInmueble,
   type FichaPublicaInmueble,
 } from './lib/fichaPublicaInmueble';
-import { tokenEnlaceParaMostrar } from './lib/tokenSolicitudPublica';
 import { CuestionarioPublicoView } from './components/CuestionarioPublicoView';
 import { EnviarCuestionarioModal } from './components/EnviarCuestionarioModal';
 
@@ -213,9 +194,6 @@ import { PortalVisitaPublicaView } from './components/PortalVisitaPublicaView';
 import { CrearSolicitudDocModal } from './components/CrearSolicitudDocModal';
 import { DetalleSolicitudDocModal } from './components/DetalleSolicitudDocModal';
 import { PortalDocumentacionPublicaView } from './components/PortalDocumentacionPublicaView';
-import { PortalDocumentacionPublicaServidor } from './components/portal-publico/PortalDocumentacionPublicaServidor';
-import { PortalVisitaPublicaServidor } from './components/portal-publico/PortalVisitaPublicaServidor';
-import { CuestionarioPublicoServidor } from './components/portal-publico/CuestionarioPublicoServidor';
 import { FormalizarContratoModal } from './components/FormalizarContratoModal';
 import { CrearSolicitudSeguroModal } from './components/CrearSolicitudSeguroModal';
 import { DetalleSolicitudSeguroModal } from './components/DetalleSolicitudSeguroModal';
@@ -226,13 +204,12 @@ import { InicioSection } from './components/sections/InicioSection';
 import { InmueblesSection } from './components/sections/InmueblesSection';
 import { CandidatosSection } from './components/sections/CandidatosSection';
 import { NuevoCandidatoSection } from './components/sections/NuevoCandidatoSection';
+import { CuestionarioSection } from './components/sections/CuestionarioSection';
 import { AnalisisSection } from './components/sections/AnalisisSection';
 import { ConfiguracionSection } from './components/sections/ConfiguracionSection';
 import { DatosSection } from './components/sections/DatosSection';
 // CAPA TRANSVERSAL §6 (Fase 1): Centro de Ayuda, ayuda contextual y tutoriales
 import { CentroAyudaSection } from './components/sections/CentroAyudaSection';
-// FASE A (2026-10-16): bandeja interna de avisos (estado REAL de entrega).
-import { BandejaAvisosSection } from './components/sections/BandejaAvisosSection';
 import { TutorialPlayer } from './components/experiencia/TutorialPlayer';
 import { servicioProgresoTutoriales } from './lib/progresoTutorialesFirestore';
 import { contextoDesdeUsuario, ejecutarConsultaERP, iniciarTutorial, obtenerTutorial, crearProveedorGeminiRemoto, type AccionHost, type ExperienceContext, type ResultadoConsultaERP } from './experiencia';
@@ -286,12 +263,14 @@ import {
 import { contextoAutorizacionDesdeUsuario, repositorioNotificacionesFirestore } from './utils/morosidad/puenteGAP1';
 import { revisarCompromisosVigentes } from './utils/morosidad/morosidadStore';
 import type { CompromisoPago, ExpedienteMorosidad, PoliticaMorosidad, ResumenMorosidadPropietario } from './types/morosidad';
+import { suscribirMovimientosSesion } from './lib/conciliacionSession';
 import {
   resumenCambiosUsuario,
   validarBajaUsuario,
   aplicarBajaUsuario,
   detalleBajaUsuario,
 } from './lib/adminUsuarios';
+import type { SesionConciliacion } from './lib/conciliacionSession';
 import type {
   FicheroSEPA,
   GastoInmueble,
@@ -314,6 +293,7 @@ import { IncidenciasSection } from './components/sections/IncidenciasSection';
 import { OperacionesSection } from './components/sections/OperacionesSection';
 import { PropietariosSection } from './components/sections/PropietariosSection';
 
+import { AdministracionSection } from './components/sections/AdministracionSection';
 import { PropietarioPortalSection } from './components/sections/PropietarioPortalSection';
 import { ProfesionalPortalSection } from './components/sections/ProfesionalPortalSection';
 import { InversionSection } from './components/sections/InversionSection';
@@ -326,7 +306,6 @@ import { LoginView } from './components/LoginView';
 import { RegistroAutonomoView } from './components/RegistroAutonomoView';
 import { getEnlaceById } from './lib/suministrosFirestore';
 import { AdminControlCenter } from './components/admin/AdminControlCenter';
-import { PanelGobiernoIA } from './components/ia/PanelGobiernoIA';
 import { esInvitacionNominalPropietario } from './lib/accesoPropietarios';
 import { emitirInvitacionNominalFirestore, resolverInvitacionNominalFirestore } from './lib/accesoPropietariosFirebase';
 import {
@@ -348,7 +327,7 @@ import { CrearProfesionalModal } from './components/modals/CrearProfesionalModal
 import { CrearEnlaceRegistroModal } from './components/modals/CrearEnlaceRegistroModal';
 import { AvisoIncidenciasDatos } from './components/estado-datos/AvisoIncidenciasDatos';
 import { PuertaEstadoDatos } from './components/estado-datos/EstadoDatosPantalla';
-import { origenesActivosDePerfil, reportarErrorGuardado, reportarResultadoGuardado } from './estadoDatos/canalIncidencias';
+import { origenesActivosDePerfil, reportarResultadoGuardado } from './estadoDatos/canalIncidencias';
 import type { OrigenDatos } from './estadoDatos/canalIncidencias';
 import { useEstadoLecturas } from './estadoDatos/useEstadoLecturas';
 import { useGestionesCarteraGestor } from './estadoDatos/useGestionesCarteraGestor';
@@ -357,7 +336,6 @@ import { ejecutarOperacion } from './feedback/operaciones';
 import { incidenciasNoCerradas } from './utils/operacionesEngine';
 import { permisosTitulares } from './utils/permisosTitulares';
 import { fichasVisiblesDelPropietario } from './lib/titularesModelo';
-import { fetchIA, solicitarIA } from './lib/clienteIA';
 
 // Route guard por perfil (fuente única; la reutiliza la capa de ayuda/tutoriales §6 sin duplicarla)
 const SECCIONES_PROPIETARIO: SectionType[] = [
@@ -369,7 +347,6 @@ const SECCIONES_PROPIETARIO: SectionType[] = [
   'inversion',
   'formalizacion',
   'cobros',
-  'avisos',
   // BLOQUE B — "Mis Liquidaciones" en el portal del propietario
   'tesoreria',
   'gastos',
@@ -391,7 +368,7 @@ const SECCIONES_PROPIETARIO: SectionType[] = [
   // CAPA TRANSVERSAL §6: Centro de Ayuda (solo lectura)
   'ayuda',
 ];
-const SECCIONES_PROFESIONAL: SectionType[] = ['administracion', 'inmuebles', 'inversion', 'configuracion', 'ayuda', 'avisos'];
+const SECCIONES_PROFESIONAL: SectionType[] = ['administracion', 'inmuebles', 'inversion', 'configuracion', 'ayuda'];
 
 export default function App() {
   const [activeSection, setActiveSection] = useState<SectionType>('inicio');
@@ -402,36 +379,60 @@ export default function App() {
   // operativo de un inmueble (enlace, no duplicación de la sección de seguros).
   const [filtroPolizasInmuebleId, setFiltroPolizasInmuebleId] = useState<string | undefined>(undefined);
   const [propietarios, setPropietarios] = useState<Propietario[]>(() => {
-    leerCacheLocal<ReturnType<typeof inicialPropietarios>[number]>('propietarios')
-      ?? inicialPropietarios();
+    try {
+      const cached = localStorage.getItem('rentselect_propietarios');
+      if (cached) return JSON.parse(cached);
+    } catch (e) {}
+    return INITIAL_PROPIETARIOS;
   });
   const [candidatos, setCandidatos] = useState<Candidato[]>(() => {
-    leerCacheLocal<ReturnType<typeof inicialCandidatos>[number]>('candidatos')
-      ?? inicialCandidatos();
+    try {
+      const cached = localStorage.getItem('rentselect_candidatos');
+      if (cached) return JSON.parse(cached);
+    } catch (e) {}
+    return INITIAL_CANDIDATOS;
   });
   const [inmuebles, setInmuebles] = useState<Inmueble[]>(() => {
-    leerCacheLocal<ReturnType<typeof inicialInmuebles>[number]>('inmuebles')
-      ?? inicialInmuebles();
+    try {
+      const cached = localStorage.getItem('rentselect_inmuebles');
+      if (cached) return JSON.parse(cached);
+    } catch (e) {}
+    return INITIAL_INMUEBLES;
   });
   const [solicitudes, setSolicitudes] = useState<SolicitudAlquiler[]>(() => {
-    leerCacheLocal<ReturnType<typeof inicialSolicitudes>[number]>('solicitudes')
-      ?? inicialSolicitudes();
+    try {
+      const cached = localStorage.getItem('rentselect_solicitudes');
+      if (cached) return JSON.parse(cached);
+    } catch (e) {}
+    return INITIAL_SOLICITUDES;
   });
   const [invitaciones, setInvitaciones] = useState<InvitacionVisita[]>(() => {
-    leerCacheLocal<ReturnType<typeof inicialInvitaciones>[number]>('invitaciones')
-      ?? inicialInvitaciones();
+    try {
+      const cached = localStorage.getItem('rentselect_invitaciones');
+      if (cached) return JSON.parse(cached);
+    } catch (e) {}
+    return INITIAL_INVITACIONES;
   });
   const [slots, setSlots] = useState<VisitSlot[]>(() => {
-    leerCacheLocal<ReturnType<typeof inicialSlots>[number]>('slots')
-      ?? inicialSlots();
+    try {
+      const cached = localStorage.getItem('rentselect_slots');
+      if (cached) return JSON.parse(cached);
+    } catch (e) {}
+    return INITIAL_VISIT_SLOTS;
   });
   const [solicitudesDoc, setSolicitudesDoc] = useState<SolicitudDocumentacion[]>(() => {
-    leerCacheLocal<ReturnType<typeof inicialSolicitudesDoc>[number]>('solicitudes_doc')
-      ?? inicialSolicitudesDoc();
+    try {
+      const cached = localStorage.getItem('rentselect_solicitudes_doc');
+      if (cached) return JSON.parse(cached);
+    } catch (e) {}
+    return INITIAL_SOLICITUDES_DOC;
   });
   const [contratos, setContratos] = useState<ContratoFormalizacion[]>(() => {
-    leerCacheLocal<ReturnType<typeof inicialContratos>[number]>('contratos')
-      ?? inicialContratos();
+    try {
+      const cached = localStorage.getItem('rentselect_contratos');
+      if (cached) return JSON.parse(cached);
+    } catch (e) {}
+    return INITIAL_CONTRATOS;
   });
   // FASE 2.0: gastos (explotación vs financiación). Colección nueva, sin caché local.
   const [gastos, setGastos] = useState<Gasto[]>([]);
@@ -448,13 +449,16 @@ export default function App() {
   const [propuestasInmobiliaria, setPropuestasInmobiliaria] = useState<PropuestaInmobiliaria[]>([]);
   const [leadsInmobiliarios, setLeadsInmobiliarios] = useState<LeadInmobiliario[]>([]);
   const [nuevoExpedienteCtx, setNuevoExpedienteCtx] = useState<ContextoNuevoExpediente | null>(null);
-  const [aseguradoras, setAseguradoras] = useState<ConfiguracionAseguradora[]>(inicialAseguradoras);
+  const [aseguradoras, setAseguradoras] = useState<ConfiguracionAseguradora[]>(INITIAL_ASEGURADORAS);
   const [solicitudesSeguro, setSolicitudesSeguro] = useState<SolicitudSeguroImpago[]>(() => {
-    leerCacheLocal<ReturnType<typeof inicialSolicitudesSeguro>[number]>('solicitudes_seguro')
-      ?? inicialSolicitudesSeguro();
+    try {
+      const cached = localStorage.getItem('rentselect_solicitudes_seguro');
+      if (cached) return JSON.parse(cached);
+    } catch (e) {}
+    return INITIAL_SOLICITUDES_SEGURO;
   });
-  const [gmailConfig, setGmailConfig] = useState<GmailIntegracionConfig>(inicialGmailConfig);
-  const [userProfile, setUserProfile] = useState<UserProfile>(inicialPerfilUsuario);
+  const [gmailConfig, setGmailConfig] = useState<GmailIntegracionConfig>(INITIAL_GMAIL_CONFIG);
+  const [userProfile, setUserProfile] = useState<UserProfile>(INITIAL_USER_PROFILE);
 
   const [selectedCandidateForModal, setSelectedCandidateForModal] = useState<Candidato | null>(null);
   const [selectedCandidateForAnalysis, setSelectedCandidateForAnalysis] = useState<Candidato | null>(null);
@@ -531,7 +535,8 @@ export default function App() {
   const [tesoreriaFicherosSepa, setTesoreriaFicherosSepa] = useState<FicheroSEPA[]>([]);
   const [tesoreriaMandatosSepa, setTesoreriaMandatosSepa] = useState<MandatoSEPA[]>([]);
   const [tesoreriaTrabajos, setTesoreriaTrabajos] = useState<TrabajoProfesional[]>([]);
-  // Puente de compatibilidad legacy; P3 no publica importaciones ni sugerencias a esta sesión.
+  // Espejo de sesión GAP 6 (movimientos + propuestas importados en Conciliación)
+  const [tesoreriaSesionConciliacion, setTesoreriaSesionConciliacion] = useState<SesionConciliacion>({ movimientos: [], propuestas: [] });
   // BLOQUE C — Morosidad: expedientes, compromisos, política vigente y espejo del propietario
   const [morosidadExpedientes, setMorosidadExpedientes] = useState<ExpedienteMorosidad[]>([]);
   const [morosidadCompromisos, setMorosidadCompromisos] = useState<CompromisoPago[]>([]);
@@ -809,7 +814,7 @@ export default function App() {
         autorizacion: contextoAutorizacionDesdeUsuario(currentUser),
         repositorio: repositorioNotificacionesFirestore(escritorNotificacionesGAP1),
         // Sin proveedor de email declarado ⇒ GAP 1 registra la comunicación pero
-        // NUNCA afirma entrega real (safe-mode). Lo mismo aplica a burofax u otros canales externos.
+        // NUNCA afirma entrega real (safe-mode). Lo mismo aplica a burofax/WhatsApp.
         emailProvider: null,
       },
       destinatarios: {
@@ -992,8 +997,7 @@ export default function App() {
   const tutorialActivo = sesionTutorial ? obtenerTutorial(sesionTutorial.tutorialId) : undefined;
   // §6 F4: proveedor IA (Gemini vía servidor; sin clave → el motor cae al resolutor local) y
   // ejecución de acciones validadas del asistente con los medios del host (route guard intacto).
-  // IA · Fase 1: el asistente llama al servidor con identidad (ID token) e idempotencia.
-  const proveedorIA = useMemo(() => crearProveedorGeminiRemoto(fetchIA), []);
+  const proveedorIA = useMemo(() => crearProveedorGeminiRemoto(), []);
   const mainRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (activeSection !== 'inmuebles') setInmuebleContextualIA(null);
@@ -1147,31 +1151,24 @@ export default function App() {
     // suscribe aquí: vive en el efecto autenticado. Las vistas anónimas
     // resuelven la ficha pública mínima por id (efecto R3 posterior).
 
-    // AG-02: `invitaciones`, `slots_visita` y `solicitudes_documentacion` solo
-    // se leen con sesión. Las reglas deniegan `list` al anónimo; los portales
-    // públicos resuelven su enlace por token en el servidor.
-    const unsubscribeInv = currentUser
-      ? subscribeInvitaciones(conDatos<InvitacionVisita[]>('invitaciones', (data) => {
-          if (data && data.length > 0) {
-            setInvitaciones(data);
-            guardarCacheLocal('invitaciones', data);
-          }
-        }))
-      : () => {};
+    const unsubscribeInv = subscribeInvitaciones(conDatos<InvitacionVisita[]>('invitaciones', (data) => {
+      if (data && data.length > 0) {
+        setInvitaciones(data);
+        try { localStorage.setItem('rentselect_invitaciones', JSON.stringify(data)); } catch (e) {}
+      }
+    }));
 
-    const unsubscribeSlot = currentUser
-      ? subscribeVisitSlots(conDatos<VisitSlot[]>('slots_visita', (data) => {
-          if (data && data.length > 0) {
-            setSlots(data);
-            guardarCacheLocal('slots', data);
-          }
-        }))
-      : () => {};
+    const unsubscribeSlot = subscribeVisitSlots(conDatos<VisitSlot[]>('slots_visita', (data) => {
+      if (data && data.length > 0) {
+        setSlots(data);
+        try { localStorage.setItem('rentselect_slots', JSON.stringify(data)); } catch (e) {}
+      }
+    }));
 
-    const unsubscribeDoc = currentUser ? subscribeSolicitudesDoc((data) => {
+    const unsubscribeDoc = subscribeSolicitudesDoc((data) => {
       if (data && data.length > 0) {
         setSolicitudesDoc(data);
-        guardarCacheLocal('solicitudes_doc', data);
+        try { localStorage.setItem('rentselect_solicitudes_doc', JSON.stringify(data)); } catch (e) {}
       }
       // Auto-sync incoming Firestore docs into local candidate profiles
       if (data && data.length > 0) {
@@ -1206,7 +1203,7 @@ export default function App() {
           return fresh || prev;
         });
       }
-    }) : () => {};
+    });
 
     const unsubscribeEnlacesHook = subscribeEnlacesRegistro(conDatos<EnlaceRegistro[]>('enlaces_registro', (data) => {
       setEnlacesRegistro(data);
@@ -1267,6 +1264,8 @@ export default function App() {
     // colección completa a un propietario (defensa en profundidad; la UI ya
     // filtraba, pero ahora la propia consulta queda acotada en origen).
     const dataScope = {
+      id: currentUser.id,
+      email: currentUser.email,
       tipoPerfil: currentUser.tipoPerfil,
       propietarioId: currentUser.propietarioId,
       inmuebleIds: currentUser.inmuebleIds || [],
@@ -1294,43 +1293,44 @@ export default function App() {
       procesarSnapshotInmuebles(data, {
         setInmuebles,
         escribirCacheLectura: (items) => {
-          guardarCacheLocal('inmuebles', items);
+          try { localStorage.setItem('rentselect_inmuebles', JSON.stringify(items)); } catch (e) {}
         },
       });
     }), dataScope);
 
-    // AG-09: mismo criterio que D2a para inmuebles. Un snapshot vacío es un
-    // resultado LEGÍTIMO (consulta acotada sin resultados) y NUNCA autoriza a
-    // reescribir en Firestore los candidatos que haya en memoria: eso resucitaba
-    // candidatos borrados y, para el resto de perfiles, generaba escrituras
-    // denegadas en bucle. El helper es puro y no puede escribir en Firestore.
     const unsubscribeCand = subscribeCandidatos(conDatos<Candidato[]>('candidatos', (data) => {
-      procesarSnapshotCandidatos(data, {
-        setCandidatos,
-        escribirCacheLectura: (items) => {
-          guardarCacheLocal('candidatos', items);
-        },
-      });
+      if (data && data.length > 0) {
+        setCandidatos(data);
+        try { localStorage.setItem('rentselect_candidatos', JSON.stringify(data)); } catch (e) {}
+      } else {
+        setCandidatos((current) => {
+          if (current.length > 0) {
+            current.forEach((c) => saveCandidatoFirestore(c));
+            return current;
+          }
+          return [];
+        });
+      }
     }));
 
     const unsubscribeProp = subscribePropietarios(conDatos<Propietario[]>('propietarios', (data) => {
       if (data && data.length > 0) {
         setPropietarios(data);
-        guardarCacheLocal('propietarios', data);
+        try { localStorage.setItem('rentselect_propietarios', JSON.stringify(data)); } catch (e) {}
       }
     }), dataScope);
 
     const unsubscribeSol = subscribeSolicitudes((data) => {
       if (data && data.length > 0) {
         setSolicitudes(data);
-        guardarCacheLocal('solicitudes', data);
+        try { localStorage.setItem('rentselect_solicitudes', JSON.stringify(data)); } catch (e) {}
       }
     });
 
     const unsubscribeContratos = subscribeContratos(conDatos<ContratoFormalizacion[]>('contratos', (data) => {
       if (data && data.length > 0) {
         setContratos(data);
-        guardarCacheLocal('contratos', data);
+        try { localStorage.setItem('rentselect_contratos', JSON.stringify(data)); } catch (e) {}
       }
     }), dataScope);
 
@@ -1405,13 +1405,16 @@ export default function App() {
     const unsubscribeTesoreriaFicheros = subscribeFicherosSepa((data) => setTesoreriaFicherosSepa(data || []), currentUser);
     const unsubscribeTesoreriaMandatos = subscribeMandatosSepa((data) => setTesoreriaMandatosSepa(data || []), currentUser);
     const unsubscribeTesoreriaTrabajos = subscribeTrabajosProfesionales((data) => setTesoreriaTrabajos(data || []), dataScope);
+    // Puente GAP 6 → Tesorería: espejo de sesión de movimientos y propuestas
+    const unsubscribeTesoreriaMovSesion = suscribirMovimientosSesion((data) => setTesoreriaSesionConciliacion(data));
 
-    // BLOQUE C — Morosidad: el admin ve todos los expedientes; el propietario solo
-    // el espejo recortado (`morosidad_resumen_propietario`), nunca el expediente completo.
-    if (currentUser.tipoPerfil === 'ADMINISTRADOR') {
-      unsubscribeMorosidadExp = subscribeExpedientesMorosidad(conDatos<ExpedienteMorosidad[]>('morosidad', (data) => setMorosidadExpedientes(data || [])));
-      unsubscribeMorosidadCmp = subscribeCompromisosMorosidad(conDatos<CompromisoPago[]>('morosidad', (data) => setMorosidadCompromisos(data || [])));
-      unsubscribeMorosidadPol = subscribePoliticasMorosidad(conDatos<PoliticaMorosidad[]>('morosidad', (data) => setMorosidadPoliticas(data || [])));
+    // BLOQUE C — Morosidad: solo el master puede listar expedientes/compromisos/políticas
+    // (`allow get, list: if isMasterAdmin()` en §32–§36); el propietario solo lee
+    // el espejo recortado (`morosidad_resumen_propietario`).
+    if (esUsuarioMaster(currentUser)) {
+      unsubscribeMorosidadExp = subscribeExpedientesMorosidad(conDatos<ExpedienteMorosidad[]>('morosidad', (data) => setMorosidadExpedientes(data || [])), null, currentUser);
+      unsubscribeMorosidadCmp = subscribeCompromisosMorosidad(conDatos<CompromisoPago[]>('morosidad', (data) => setMorosidadCompromisos(data || [])), null, currentUser);
+      unsubscribeMorosidadPol = subscribePoliticasMorosidad(conDatos<PoliticaMorosidad[]>('morosidad', (data) => setMorosidadPoliticas(data || [])), currentUser);
     } else if (currentUser.tipoPerfil === 'PROPIETARIO' && currentUser.propietarioId) {
       unsubscribeMorosidadResumen = subscribeResumenMorosidadPropietario(
         currentUser.propietarioId,
@@ -1425,7 +1428,7 @@ export default function App() {
     const unsubscribeSolicitudesSeguro = subscribeSolicitudesSeguro(conDatos<SolicitudSeguroImpago[]>('solicitudes_seguro', (data) => {
       if (data && data.length > 0) {
         setSolicitudesSeguro(data);
-        guardarCacheLocal('solicitudes_seguro', data);
+        try { localStorage.setItem('rentselect_solicitudes_seguro', JSON.stringify(data)); } catch (e) {}
       }
     }), dataScope);
 
@@ -1442,7 +1445,9 @@ export default function App() {
       unsubscribeGmail = subscribeGmailConfig(conDatos<GmailIntegracionConfig>('gmail_config', (data) => {
         if (data) setGmailConfig(data);
       }));
+    }
 
+    if (esUsuarioMaster(currentUser)) {
       unsubscribeUsuariosHook = subscribeUsuarios(conDatos<UsuarioApp[]>('usuarios', (data) => {
         setUsuarios(data);
         setCurrentUser((current) => {
@@ -1457,11 +1462,11 @@ export default function App() {
           }
           return current;
         });
-      }));
+      }), currentUser);
 
       unsubscribeAuditHook = subscribeAuditLogs(conDatos<AuditLog[]>('audit_logs', (data) => {
         setAuditLogs(data);
-      }));
+      }), currentUser);
     }
 
     return () => {
@@ -1485,6 +1490,7 @@ export default function App() {
       unsubscribeTesoreriaFicheros();
       unsubscribeTesoreriaMandatos();
       unsubscribeTesoreriaTrabajos();
+      unsubscribeTesoreriaMovSesion();
       configurarAuditWriter(null);
       unsubscribeSolicitudesSeguro();
       if (unsubscribeAseguradoras) unsubscribeAseguradoras();
@@ -1505,12 +1511,6 @@ export default function App() {
   // Clave: contrato.id -> firma (día actual + nº periodos + nº retrasados + último periodo).
   const cobrosEnsureRef = React.useRef<Map<string, string>>(new Map());
 
-  // AG-10: gestor de guardado automático (sobrevive a re-renderizados) y estado
-  // por contrato para que la interfaz muestre «guardando…», «guardado» o error.
-  const gestorGuardadoContratos = React.useRef(crearGestorGuardadoContratos());
-  const [estadoGuardadoContratos, setEstadoGuardadoContratos] =
-    React.useState<Record<string, EstadoGuardado>>({});
-
   // Fases 1.1 y 1.3 — Materializa el calendario de cobros y sincroniza estados por fecha.
   // Para cada contrato visible: se generan los periodos que falten y se pasa a RETRASADO
   // de forma automática (con trazabilidad) toda mensualidad PENDIENTE vencida más el margen
@@ -1523,76 +1523,19 @@ export default function App() {
       const sincro = actualizarEstadosVencimiento(contrato, hoy);
       if (sincro.periodos.length === 0) return;
 
-      // AG-10: la materialización es un guardado AUTOMÁTICO del contrato. Solo
-      // se intenta si el perfil puede escribir ESE contrato; si no, las reglas
-      // lo denegarían y solo generaría una incidencia por sesión.
-      // Se reutiliza `canWriteContrato` (authService): YA era el criterio único
-      // de escritura de contrato que usan Formalización y Cobros. No se crea un
-      // segundo criterio paralelo.
-      if (!canWriteContrato(usuarioConAmbitoAlquiler, contrato)) return;
-
       const retrasados = sincro.periodos.filter((p) => p.estado === 'RETRASADO').length;
       const firma = `${hoy.toISOString().slice(0, 10)}|${sincro.periodos.length}|${retrasados}|${sincro.periodos[sincro.periodos.length - 1].periodoMesAnio}`;
       if (cobrosEnsureRef.current.get(contrato.id) === firma) return;
+      cobrosEnsureRef.current.set(contrato.id, firma);
 
-      if (!sincro.necesitaGuardado) {
-        cobrosEnsureRef.current.set(contrato.id, firma);
-        return;
+      if (sincro.necesitaGuardado) {
+        saveContratoFirestore(sincro.contratoActualizado);
+        setContratos((prev) =>
+          prev.map((c) => (c.id === sincro.contratoActualizado.id ? sincro.contratoActualizado : c))
+        );
       }
-
-      // AG-10: `await` real y estado observable. La firma NO se marca hasta que
-      // la escritura confirma: antes se marcaba siempre, así que un fallo de red
-      // o un permiso denegado dejaban los cobros «materializados» en pantalla
-      // pero perdidos al recargar, sin reintento posible.
-      const huella = huellaContrato({
-        id: sincro.contratoActualizado.id,
-        registroCobros: sincro.contratoActualizado.registroCobros,
-      });
-      void gestorGuardadoContratos.current
-        .guardar(contrato.id, huella, {
-          puedeEscribir: true,
-          // AG-10: la escritura es TRANSACCIONAL y sólo declara los periodos que
-          // el cálculo cambia. Lo que no cambia no viaja; si otro cliente registró
-          // un pago entre la lectura y el commit, ese periodo se DESCARTA y manda
-          // lo persistido (nunca se degrada un pago a RETRASADO).
-          guardar: async () => {
-            const persistido = await materializarPeriodosCobroFirestore(
-              sincro.contratoActualizado,
-              sincro.periodos,
-              { base: contrato },
-            );
-            // El estado que se pinta es el PERSISTIDO: incorpora los pagos que
-            // otro cliente haya escrito mientras se materializaba el calendario.
-            if (persistido.contrato) {
-              setContratos((prev) =>
-                prev.map((c) => (c.id === persistido.contrato!.id ? persistido.contrato! : c))
-              );
-            }
-          },
-          reportarError: (error) =>
-            reportarErrorGuardado('contratos', error, 'Error en guardado automático del contrato:'),
-          alCambiarEstado: (estado) => {
-            setEstadoGuardadoContratos((prev) => ({ ...prev, [estado.contratoId]: estado.estado }));
-          },
-        })
-        .then((resultado) => {
-          if (resultado !== 'GUARDADO' && resultado !== 'OBSOLETO') {
-            // En ERROR la firma queda SIN marcar: el siguiente render reintenta.
-            return;
-          }
-          cobrosEnsureRef.current.set(contrato.id, firma);
-          // Solo se confirma el estado local cuando la escritura se persistió.
-          // El documento PERSISTIDO lo fijó `guardar()`; aquí sólo se garantiza
-          // que el contrato sigue en la lista. NUNCA se pisa con la instantánea
-          // calculada, que puede no incluir los pagos escritos por otro cliente.
-          setContratos((prev) =>
-            prev.some((c) => c.id === sincro.contratoActualizado.id)
-              ? prev
-              : [sincro.contratoActualizado, ...prev]
-          );
-        });
     });
-  }, [currentUser, scopedContratos, inmueblesParcialesConEscritura]);
+  }, [currentUser, scopedContratos]);
 
   // FASE 2.2 — Materializa automáticamente los apuntes pendientes de las
   // plantillas recurrentes (hasta el mes en curso). Es idempotente: los IDs son
@@ -1880,7 +1823,7 @@ export default function App() {
         const existingInv = invitaciones.find((i) => i.candidateId === candidateId);
         if (!existingInv) {
           const sol = solicitudes.find((s) => s.candidatoId === cand.id);
-          const tokenVal = generarTokenCapacidad('vst');
+          const tokenVal = cand.cuestionarioToken || `vst-${cand.id}-${Math.random().toString(36).substring(2, 7)}`;
           const newInv: InvitacionVisita = {
             id: `inv-${cand.id}`,
             token: tokenVal,
@@ -2112,13 +2055,13 @@ export default function App() {
     // Persistencia confirmada: ahora sí cambia la vista (y sólo con el parche guardado).
     setInmuebles((prev) => {
       const next = aplicarBajaAlEstado(prev, previo.id, resultado);
-      guardarCacheLocal('inmuebles', next);
+      try { localStorage.setItem('rentselect_inmuebles', JSON.stringify(next)); } catch (e) {}
       return next;
     });
 
     void registrarAuditoriaFirestore({
       usuarioId: currentUser?.id || 'system',
-      usuarioEmail: currentUser?.email || '',
+      usuarioEmail: currentUser?.email || 'sistema',
       usuarioNombre: currentUser?.nombre || currentUser?.email || 'sistema',
       accion: 'INMUEBLE_BAJA_PATRIMONIAL',
       descripcion: `Inmueble ${previo.id} dado de baja (${etiquetaMotivoBaja(solicitud.motivo)}). El inmueble y su histórico se conservan.`,
@@ -2154,7 +2097,7 @@ export default function App() {
   const handleAddInmueble = (newInmueble: Inmueble, titulares?: TitularesAltaInmueble) => {
     setInmuebles((prev) => {
       const next = [newInmueble, ...prev];
-      guardarCacheLocal('inmuebles', next);
+      try { localStorage.setItem('rentselect_inmuebles', JSON.stringify(next)); } catch (e) {}
       return next;
     });
     // UX-2 §6: el resultado de la persistencia no se descarta: si no se guardó,
@@ -2185,25 +2128,19 @@ export default function App() {
     // D2 (§2): los cambios sensibles de titularidad son auditables — el
     // registro se escribe SOLO si la escritura tuvo éxito (save→boolean).
     const previoTitularidad = inmuebles.find((i) => i.id === updatedInmueble.id);
-    // H7 — Esta es la ÚNICA vía de edición ordinaria del inmueble (modal de
-    // edición, ficha técnica, habitaciones e imágenes). El índice patrimonial
-    // `titularesIds[]` no le pertenece: ni se persiste (lo retira
-    // `saveInmuebleOrdinarioFirestore`) ni se pisa en el estado local, que
-    // conserva el valor vigente que mantienen las escuchas. Las altas, cierres
-    // (H9) y transmisiones (K.2) siguen escribiéndolo por sus vías atómicas.
     setInmuebles((prev) => {
-      const next = prev.map((i) => (i.id === updatedInmueble.id ? fusionarEdicionOrdinaria(i, updatedInmueble) : i));
-      guardarCacheLocal('inmuebles', next);
+      const next = prev.map((i) => (i.id === updatedInmueble.id ? updatedInmueble : i));
+      try { localStorage.setItem('rentselect_inmuebles', JSON.stringify(next)); } catch (e) {}
       return next;
     });
-    void saveInmuebleOrdinarioFirestore(updatedInmueble).then((ok) => {
+    void saveInmuebleFirestore(updatedInmueble).then((ok) => {
       if (!ok) reportarResultadoGuardado('inmuebles', false);
       if (!ok || !previoTitularidad) return;
       const diff = detectarCambioTitularidad(previoTitularidad, updatedInmueble);
       if (!diff.cambio) return;
       void registrarAuditoriaFirestore({
         usuarioId: currentUser?.id || 'system',
-        usuarioEmail: currentUser?.email || '',
+        usuarioEmail: currentUser?.email || 'sistema',
         usuarioNombre: currentUser?.nombre || currentUser?.email || 'sistema',
         accion: 'INMUEBLE_TITULARIDAD_CAMBIO',
         descripcion: `Titularidad del inmueble ${updatedInmueble.id} modificada (${diff.campos.join(', ')})`,
@@ -2213,36 +2150,6 @@ export default function App() {
         detalles: { campos: diff.campos, antes: diff.antes, despues: diff.despues },
       });
     });
-  };
-
-  /**
-   * K.2-C — TRANSMISIÓN PATRIMONIAL (integración de K.2-B2).
-   *
-   * Delega ÍNTEGRAMENTE en la operación atómica: aquí no se reconstruye la
-   * titularidad ni se hace un `update` suelto del canónico. Sólo se refleja en
-   * memoria el resultado YA confirmado por Firestore. Las Rules reservan el
-   * cambio de `propietarioId` al master (`propietarioCanonicoInalterado`), por
-   * eso la acción se ofrece únicamente a ese perfil; la auditoría la registra
-   * la propia operación tras el commit.
-   */
-  const handleTransmitirInmueble = async (peticion: PeticionTransmision): Promise<ResultadoTransmision> => {
-    const autor = {
-      usuarioId: currentUser?.id,
-      usuarioEmail: currentUser?.email,
-      usuarioNombre: currentUser?.nombre || currentUser?.email,
-    };
-    const resultado = await transmitirInmuebleFirestore(
-      { ...peticion, actor: { id: currentUser?.id, nombre: currentUser?.nombre || currentUser?.email } },
-      autor,
-    );
-    if (!resultado.ok || !resultado.plan) return resultado;
-    const cambios = resultado.plan.cambiosInmueble;
-    setInmuebles((prev) => {
-      const next = prev.map((i) => (i.id === peticion.inmuebleId ? { ...i, ...cambios } : i));
-      guardarCacheLocal('inmuebles', next);
-      return next;
-    });
-    return resultado;
   };
 
   // Slot Handlers
@@ -2458,10 +2365,14 @@ export default function App() {
         : candidate?.cuestionarioIncidencias?.informacionAdicional || '';
 
     try {
-      const response = await solicitarIA('/api/analizar-cuestionario', {
-        candidatoNombre,
-        respuestas: respuestasToAnalyze,
-        informacionAdicional,
+      const response = await fetch('/api/analizar-cuestionario', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          candidatoNombre,
+          respuestas: respuestasToAnalyze,
+          informacionAdicional,
+        }),
       });
 
       if (!response.ok) {
@@ -2518,26 +2429,18 @@ export default function App() {
   };
 
   // Handler for creating/submitting new Solicitud from Candidate Portal
-  //
-  // P0.2.1: el alta pública pasa por `POST /api/solicitud/:token`. El cliente
-  // anónimo NO escribe en Firestore; el servidor valida el token, aplica
-  // honeypot + rate limit y confirma un commit atómico. Se conserva el
-  // contrato AG-01 de «sin falso éxito»: `registrarSolicitudPublica` solo
-  // resuelve si la llamada al servidor confirma la escritura.
-  const handleSavePublicSolicitud = async (
-    newSol: SolicitudAlquiler,
-    _candidato?: Candidato,
-    honeypot = ''
-  ) => {
+  const handleSavePublicSolicitud = (newSol: SolicitudAlquiler) => {
+    setSolicitudes((prev) => [newSol, ...prev]);
+    saveSolicitudFirestore(newSol);
+
     // Also sync or create candidate record if not present
     const existingCandidate = candidatos.find(
       (c) => c.email.toLowerCase() === newSol.candidatoEmail.toLowerCase()
     );
 
-    let nuevoCandidato: Candidato | null = null;
     if (!existingCandidate) {
       const respuestas = newSol.cuestionarioData?.respuestas || [];
-      nuevoCandidato = {
+      const newCand: Candidato = {
         id: newSol.candidatoId,
         nombre: newSol.candidatoNombre,
         email: newSol.candidatoEmail,
@@ -2556,9 +2459,7 @@ export default function App() {
         observaciones: '',
         documentos: newSol.documentos || [],
         scoreEstimado: newSol.scoreSolvencia || 82,
-        // AG-02: token de capacidad con 128 bits; antes era `q-${newSol.id}`
-        // (predecible a partir del timestamp de la solicitud).
-        cuestionarioToken: generarTokenCapacidad('q'),
+        cuestionarioToken: `q-${newSol.id}`,
         cuestionarioIncidencias: {
           completado: newSol.cuestionarioCompletado,
           fechaCompletado: newSol.cuestionarioCompletado ? new Date().toISOString() : undefined,
@@ -2567,21 +2468,7 @@ export default function App() {
           respuestas,
         },
       };
-    }
-
-    const token = activePublicSolicitudToken || '';
-    const persistida = await registrarSolicitudPublica(newSol, null, {
-      guardarSolicitud: async (canonica) => {
-        const resultado = await crearSolicitudPublicaPorToken(token, canonica, nuevoCandidato, honeypot);
-        return { ...canonica, ...resultado.solicitud, candidatoId: resultado.candidatoId };
-      },
-    });
-
-    setSolicitudes((prev) => [persistida, ...prev]);
-    // El id del candidato lo asigna el SERVIDOR (no el navegador).
-    if (nuevoCandidato) {
-      const creado = { ...nuevoCandidato, id: persistida.candidatoId };
-      setCandidatos((prev) => (prev.some((c) => c.id === creado.id) ? prev : [creado, ...prev]));
+      saveCandidatoFirestore(newCand);
     }
   };
 
@@ -2628,10 +2515,14 @@ export default function App() {
   const handleAiAnalysisSolicitud = async (sol: SolicitudAlquiler) => {
     try {
       const respuestasToAnalyze = sol.cuestionarioData?.respuestas || [];
-      const response = await solicitarIA('/api/analizar-cuestionario', {
-        candidatoNombre: sol.candidatoNombre,
-        respuestas: respuestasToAnalyze,
-        informacionAdicional: '',
+      const response = await fetch('/api/analizar-cuestionario', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          candidatoNombre: sol.candidatoNombre,
+          respuestas: respuestasToAnalyze,
+          informacionAdicional: '',
+        }),
       });
 
       if (!response.ok) throw new Error('Error al analizar solicitud con IA');
@@ -2864,13 +2755,7 @@ export default function App() {
 
   const handleSaveContrato = async (
     savedContrato: ContratoFormalizacion,
-    marcarInmuebleAlquilado?: boolean,
-    /**
-     * AG-10: contratos tal y como los ve el usuario al pulsar «guardar». Es la
-     * lectura BASE de cada uno: con ella se decide, dentro de la transacción, si
-     * el periodo cambió en otro cliente (conflicto) o si el guardado es idempotente.
-     */
-    bases?: ContratoFormalizacion[],
+    marcarInmuebleAlquilado?: boolean
   ) => {
     // El PID contractual se deriva primero de la ficha patrimonial vinculada;
     // solo se usa el PID de sesión como respaldo para inmuebles legacy sin
@@ -2891,15 +2776,6 @@ export default function App() {
         ? contratoAsegurado
         : { ...contratoAsegurado, registroCobros: generarPeriodosParaContrato(contratoAsegurado) };
 
-    // AG-10: lectura base del contrato en pantalla (si la conocemos). Con ella se
-    // detectan los periodos que esta edición realmente cambia; lo que no cambie
-    // no viaja y, por tanto, no puede pisar un pago registrado en otro cliente.
-    const base = bases?.find((c) => c.id === contratoConCobros.id) ?? null;
-    const esEdicion = Boolean(base);
-    const periodos = esEdicion
-      ? escriturasPorDiferencia(base?.registroCobros, contratoConCobros.registroCobros, 'reintentar')
-      : [];
-
     let inmueblePersistido: Inmueble | undefined;
     let contratoPersistido = contratoConCobros;
     if (marcarInmuebleAlquilado) {
@@ -2907,12 +2783,7 @@ export default function App() {
       contratoPersistido = resultado.contrato;
       inmueblePersistido = resultado.inmueble;
     } else {
-      const resultado = await saveContratoFirestore(contratoConCobros, {
-        ...(esEdicion ? { existe: true, base, modoCobros: 'FUSIONAR' as const, periodos } : { existe: false, modoCobros: 'CREAR_SOLO_NUEVOS' as const }),
-      });
-      // El estado que se pinta es el PERSISTIDO (con lo que otro cliente haya
-      // escrito), no la instantánea con la que se abrió el formulario.
-      contratoPersistido = resultado.contrato ?? contratoConCobros;
+      await saveContratoFirestore(contratoConCobros);
     }
 
     setContratos((prev) => {
@@ -3020,19 +2891,10 @@ export default function App() {
     await saveMandatoSepaFirestore(mandato);
   };
 
-  // AG-10 · Conciliación post-liquidación (Tesorería): marca cobros como
-  // liquidados. Cada contrato se guarda de forma TRANSACCIONAL declarando sólo
-  // los periodos que cambian (una entrada de historial), así que un pago
-  // registrado en paralelo no se pierde y la operación es idempotente.
   const handleSaveContratosBatch = async (lista: ContratoFormalizacion[]) => {
     setContratos(lista);
     for (const c of lista) {
-      const previo = contratos.find((x) => x.id === c.id) ?? null;
-      await saveContratoFirestore(c, {
-        base: previo,
-        modoCobros: 'FUSIONAR',
-        periodos: escriturasPorDiferencia(previo?.registroCobros, c.registroCobros, 'reintentar'),
-      });
+      await saveContratoFirestore(c);
     }
   };
 
@@ -3069,29 +2931,6 @@ export default function App() {
   const handleDeleteGasto = async (gastoId: string) => {
     setGastos((prev) => prev.filter((g) => g.id !== gastoId));
     await deleteGastoFirestore(gastoId);
-  };
-
-  // P5.2-A — Variantes verificadas SOLO para el escáner OCR: persisten y
-  // confirman contra el servidor ANTES de tocar el estado local, y lanzan
-  // si Firestore deniega (las históricas de arriba absorben el error).
-  const handleSaveGastoVerificado = async (gasto: Gasto): Promise<Gasto> => {
-    const finalGasto: Gasto = {
-      ...gasto,
-      propietarioId: resolvePropietarioId(gasto.inmuebleId, gasto.propietarioId),
-    };
-    await guardarGastoVerificado(finalGasto);
-    setGastos((prev) => {
-      const exists = prev.some((g) => g.id === finalGasto.id);
-      return exists
-        ? prev.map((g) => (g.id === finalGasto.id ? finalGasto : g))
-        : [finalGasto, ...prev];
-    });
-    return finalGasto;
-  };
-
-  const handleDeleteGastoVerificado = async (gastoId: string): Promise<void> => {
-    await eliminarGastoVerificado(gastoId);
-    setGastos((prev) => prev.filter((g) => g.id !== gastoId));
   };
 
   // FASE 2.2 — Plantillas de gastos recurrentes.
@@ -3300,7 +3139,9 @@ export default function App() {
       const updated = exists
         ? prev.map((p) => (p.id === propietario.id ? propietario : p))
         : [propietario, ...prev];
-      guardarCacheLocal('propietarios', updated);
+      try {
+        localStorage.setItem('rentselect_propietarios', JSON.stringify(updated));
+      } catch (e) {}
       return updated;
     });
   };
@@ -3397,7 +3238,7 @@ export default function App() {
       id: `audit_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       fechaHora: new Date().toISOString(),
       usuarioId: currentUser?.id || 'admin_root',
-      usuarioEmail: currentUser?.email || '',
+      usuarioEmail: currentUser?.email || 'admin@rentselect.es',
       usuarioNombre: currentUser?.nombre || 'Administrador',
       accion,
       descripcion: detalle,
@@ -3451,7 +3292,7 @@ export default function App() {
   const handleDeleteUsuario = async (userId: string) => {
     const u = usuarios.find((x) => x.id === userId);
     if (!u) throw new Error('Usuario inexistente');
-    if (esEmailMaster(u.email)) throw new Error('No se puede desactivar el master');
+    if (u.email.toLowerCase() === 'sarqsan2@gmail.com') throw new Error('No se puede desactivar el master');
     // Baja reversible, conserva identidad e histórico y revoca el espejo
     // dentro de la MISMA transacción auditada. Nunca delete sin rastro.
     const deBaja = { ...u, estado:'INACTIVO' as const, updatedAt:new Date().toISOString() };
@@ -3775,16 +3616,24 @@ export default function App() {
         setCargandoFichaPublica(false);
         return;
       }
-      // AG-02: visita, cuestionario y documentación resuelven su token en el
-      // servidor, incluida la ficha del inmueble; aquí solo queda el alta de
-      // solicitud, que se publica por `sol-<idInmueble>`.
-      if (!activePublicSolicitudToken) {
+      if (!activePublicVisitaToken && !activePublicSolicitudToken && !activePublicQuestionnaireToken) {
         setCargandoFichaPublica(false);
         return;
       }
       setCargandoFichaPublica(true);
       try {
-        const ficha = await cargarFichaPublicaPorToken(activePublicSolicitudToken);
+        let ficha: FichaPublicaInmueble | null = null;
+        if (activePublicVisitaToken) {
+          const inv = invitaciones.find((i) => i.token === activePublicVisitaToken);
+          if (inv?.inmuebleId) ficha = await getFichaPublicaInmueble(inv.inmuebleId);
+        } else if (activePublicSolicitudToken) {
+          ficha = await cargarFichaPublicaPorToken(activePublicSolicitudToken);
+        } else if (activePublicQuestionnaireToken) {
+          const cand = candidatos.find(
+            (c) => c.cuestionarioToken === activePublicQuestionnaireToken || c.id === activePublicQuestionnaireToken
+          );
+          if (cand?.inmuebleId) ficha = await getFichaPublicaInmueble(cand.inmuebleId);
+        }
         if (!cancelado) setFichaPublicaVista(ficha);
       } catch {
         if (!cancelado) setFichaPublicaVista(null);
@@ -3795,7 +3644,14 @@ export default function App() {
     return () => {
       cancelado = true;
     };
-  }, [currentUser, activePublicSolicitudToken]);
+  }, [
+    currentUser,
+    activePublicVisitaToken,
+    activePublicSolicitudToken,
+    activePublicQuestionnaireToken,
+    invitaciones,
+    candidatos,
+  ]);
 
   if (carteraInvitada) return <InvitacionCarteraView enlaceId={carteraInvitada}
     onComplete={usuario => { setCurrentUser(usuario); setCarteraInvitada(null); window.history.replaceState({}, '', window.location.pathname); }}
@@ -3865,13 +3721,6 @@ export default function App() {
 
   // Standalone Candidate Document Submission Portal View (Public URL - Fase 2)
   if (activePublicDocToken) {
-    // AG-02: sin sesión, la solicitud se resuelve por token en el servidor.
-    // El estado `solicitudesDoc` solo se alimenta con sesión (las reglas
-    // deniegan el listado anónimo).
-    if (!currentUser) {
-      return <PortalDocumentacionPublicaServidor token={activePublicDocToken} />;
-    }
-
     const publicSolDoc = solicitudesDoc.find(
       (s) => s.token === activePublicDocToken || s.id === activePublicDocToken
     );
@@ -3917,11 +3766,6 @@ export default function App() {
 
   // Standalone Candidate Visita Booking Portal View (Public URL)
   if (activePublicVisitaToken) {
-    // AG-02: la invitación y los slots se leen en el servidor con el token;
-    // la reserva se confirma allí de forma atómica.
-    if (!currentUser) {
-      return <PortalVisitaPublicaServidor token={activePublicVisitaToken} />;
-    }
     return (
       <PortalVisitaPublicaView
         token={activePublicVisitaToken}
@@ -3973,21 +3817,15 @@ export default function App() {
     return (
       <PortalSolicitudPublicaView
         inmueble={targetInmueble}
-        // AG-01: se devuelve la promesa para que la vista espere la escritura
-        // y no muestre el acuse de recibo si Firestore la deniega.
-        onCompleteSolicitud={handleSavePublicSolicitud}
+        onCompleteSolicitud={(newSol) => {
+          handleSavePublicSolicitud(newSol);
+        }}
       />
     );
   }
 
   // Standalone Public Questionnaire View (Mobile & Desktop)
   if (activePublicQuestionnaireToken) {
-    // AG-02: el candidato se resuelve por token en el servidor y las respuestas
-    // se persisten allí con lista blanca (el anónimo no lee ni escribe).
-    if (!currentUser) {
-      return <CuestionarioPublicoServidor token={activePublicQuestionnaireToken} />;
-    }
-
     const publicCand = candidatos.find(
       (c) => c.cuestionarioToken === activePublicQuestionnaireToken || c.id === activePublicQuestionnaireToken
     );
@@ -4299,10 +4137,9 @@ export default function App() {
               onOpenFormalizarModal={handleOpenFormalizarModal}
               onDeleteContrato={handleDeleteContrato}
               onRecomercializarContrato={(c) => handleRecomercializarInmueble(c.inmuebleId, c.id)}
-              onSaveContrato={async (c) => { await handleSaveContrato(c, undefined, scopedContratos); }}
+              onSaveContrato={async (c) => { await handleSaveContrato(c); }}
               onPersistirFinalizacion={handlePersistirCicloContrato}
               puedeEscribirContrato={(c) => canWriteContrato(usuarioConAmbitoAlquiler, c)}
-              estadoGuardado={estadoGuardadoContratos}
             />
           )}
 
@@ -4312,7 +4149,7 @@ export default function App() {
               inmuebles={scopedInmuebles}
               propietarios={scopedPropietarios}
               currentUser={usuarioConAmbitoAlquiler}
-              onSaveContrato={(c) => handleSaveContrato(c, undefined, scopedContratos)}
+              onSaveContrato={handleSaveContrato}
               puedeEditarContrato={(c) => canWriteContrato(usuarioConAmbitoAlquiler, c)}
               onNavigateToInmueble={() => setActiveSection('inmuebles')}
             />
@@ -4349,6 +4186,8 @@ export default function App() {
                 ficheros={tesoreriaFicherosSepa}
                 mandatos={tesoreriaMandatosSepa}
                 trabajos={tesoreriaTrabajos}
+                movimientosBancarios={tesoreriaSesionConciliacion.movimientos}
+                propuestasConciliacion={tesoreriaSesionConciliacion.propuestas}
                 gastosCanonicos={scopedGastos}
                 currentUser={currentUser}
                 onSaveLiquidacion={handleSaveTesoreriaLiquidacion}
@@ -4393,8 +4232,6 @@ export default function App() {
               currentUser={currentUser}
               onSaveGasto={handleSaveGasto}
               onDeleteGasto={handleDeleteGasto}
-              onSaveGastoVerificado={handleSaveGastoVerificado}
-              onDeleteGastoVerificado={handleDeleteGastoVerificado}
               onSaveRecurrente={handleSaveRecurrente}
               onDeleteRecurrente={handleDeleteRecurrente}
               onSavePrestamo={handleSavePrestamo}
@@ -4543,7 +4380,6 @@ export default function App() {
               invitaciones={invitaciones}
               onSelectCandidate={(cand) => setSelectedCandidateForModal(cand)}
               onBajaInmueble={handleBajaInmueble}
-              onTransmitirInmueble={ambitoEscrituraInmuebles.esMaster ? handleTransmitirInmueble : undefined}
               puedeDarDeBaja={(inm) => puedeDarDeBajaInmueble(ambitoEscrituraInmuebles, inm)}
               puedeLeerTitularidades={(inm) => puedeLeerTitularidadesInmueble(ambitoEscrituraInmuebles, inm)}
               puedeEscribirTitularidades={(inm) => tieneEscrituraInmueble(ambitoEscrituraInmuebles, inm)}
@@ -4580,7 +4416,7 @@ export default function App() {
             />
           )}
 
-          {(activeSection === 'candidatos' || activeSection === 'nuevo_candidato' || activeSection === 'cuestionario') && (
+          {(activeSection === 'candidatos' || activeSection === 'solicitudes' || activeSection === 'nuevo_candidato' || activeSection === 'cuestionario') && (
             <CandidatosSection
               candidatos={scopedCandidatos}
               inmuebles={scopedInmuebles}
@@ -4589,18 +4425,6 @@ export default function App() {
               onGenerarInforme={(cand) => handleOpenOrGenerateReport(cand)}
               onDeleteCandidate={handleDeleteCandidato}
               onOpenAddCandidateModal={() => setShowNuevoCandidatoModal(true)}
-            />
-          )}
-
-          {/* P0.2.5 — Bandeja de solicitudes: antes `SolicitudesSection` estaba
-              importada pero NUNCA se montaba, así que las altas públicas no
-              tenían ninguna vista de revisión. P0.2.6 cablea el detalle. */}
-          {activeSection === 'solicitudes' && (
-            <SolicitudesSection
-              solicitudes={solicitudes}
-              inmuebles={scopedInmuebles}
-              onSelectSolicitud={(sol) => setSelectedSolicitudForModal(sol)}
-              onTriggerAiAnalysis={(sol) => handleAiAnalysisSolicitud(sol)}
             />
           )}
 
@@ -4629,12 +4453,6 @@ export default function App() {
             />
           )}
 
-          {/* FASE A (2026-10-16) — Bandeja de avisos: estado real de entrega del
-              dispatcher canónico (enviada/pendiente/fallida con causa). Solo lectura. */}
-          {activeSection === 'avisos' && (
-            <BandejaAvisosSection currentUser={currentUser} />
-          )}
-
           {activeSection === 'ayuda' && (
             <CentroAyudaSection
               usuario={currentUser}
@@ -4653,9 +4471,6 @@ export default function App() {
 
           {activeSection === 'administracion' && (
             currentUser.tipoPerfil === 'ADMINISTRADOR' ? (
-              <div className="space-y-6">
-              {/* IA · FASE 2 — gobierno de uso: consumo, cuotas, créditos y bloqueos. */}
-              <PanelGobiernoIA />
               <AdminControlCenter
                 currentUser={currentUser}
                 usuarios={usuarios}
@@ -4691,7 +4506,6 @@ export default function App() {
                   setShowCrearEnlaceModal(true);
                 }}
               />
-              </div>
             ) : currentUser.tipoPerfil === 'PROFESIONAL' ? (
               <ProfesionalPortalSection
                 currentUser={currentUser}
@@ -4731,7 +4545,6 @@ export default function App() {
         inmuebles={scopedInmuebles}
         solicitudesDoc={solicitudesDoc}
         contratos={scopedContratos}
-        invitaciones={invitaciones}
         onClose={() => setSelectedCandidateForModal(null)}
         onUpdateStatus={handleUpdateStatus}
         onUpdateCandidateDocs={handleUpdateCandidateDocs}
@@ -4851,9 +4664,6 @@ export default function App() {
           onUpdateEstado={(solId, newEstado, nota) => {
             handleUpdateSolicitudState(solId, newEstado, nota);
           }}
-          onUpdateSolicitud={(actualizada) => {
-            handleUpdateSolicitudState(actualizada.id, actualizada.estado, actualizada.observacionesOwner);
-          }}
           onTriggerAiAnalysis={(sol) => {
             handleAiAnalysisSolicitud(sol);
           }}
@@ -4865,17 +4675,9 @@ export default function App() {
         <CrearEnlaceSolicitudModal
           inmueble={inmuebleForLinkModal}
           onClose={() => setInmuebleForLinkModal(null)}
-          onEmitirToken={(inm) => {
-            // H-06 — el inmueble pasa a tener token propio (128 bits) y se
-            // persiste: el enlace que se reparta ya no es el id del inmueble.
-            setInmuebles((prev) => prev.map((i) => (i.id === inm.id ? inm : i)));
-            void saveInmuebleOrdinarioFirestore(inm).then((ok) => {
-              if (!ok) reportarResultadoGuardado('inmuebles', false);
-            });
-          }}
           onOpenPortal={(inm) => {
             setInmuebleForLinkModal(null);
-            const token = tokenEnlaceParaMostrar(inm);
+            const token = inm.tokenSolicitud || `sol-${inm.id}`;
             setActivePublicSolicitudToken(token);
           }}
         />

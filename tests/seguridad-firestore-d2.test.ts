@@ -180,12 +180,7 @@ describe('D2 · A — Titularidad del inmueble', () => {
   });
   it('A7 · create/delete de inmuebles intactos (titular crea lo propio; solo master borra)', () => {
     expect(op('inmuebles', 'create', 'propA', null, { id: 'n', propietarioId: 'prop_A' }, 'n')).toBe(true);
-    // Promoción: el gestor con cartera de ESCRITURA crea sólo en esa cartera, sin
-    // segundo titular ni cotitulares (mismo predicado que su `update`).
-    expect(op('inmuebles', 'create', 'gestorE', null, { id: 'n', propietarioId: 'prop_A' }, 'n')).toBe(true);
-    expect(op('inmuebles', 'create', 'gestorE', null, { id: 'n', propietarioId: 'prop_B' }, 'n')).toBe(false);
-    expect(op('inmuebles', 'create', 'gestorE', null, { id: 'n', propietarioId: 'prop_A', titularesIds: ['prop_X'] }, 'n')).toBe(false);
-    expect(op('inmuebles', 'create', 'gestorE', null, { id: 'n', propietarioId: 'prop_A', propietarioPrincipalId: 'prop_X' }, 'n')).toBe(false);
+    expect(op('inmuebles', 'create', 'gestorE', null, { id: 'n', propietarioId: 'prop_A' }, 'n')).toBe(false);
     expect(op('inmuebles', 'delete', 'propA', INM_A, null, 'inm_A')).toBe(false);
     expect(op('inmuebles', 'delete', 'gestorE', INM_A, null, 'inm_A')).toBe(false);
     expect(op('inmuebles', 'delete', 'master', INM_A, null, 'inm_A')).toBe(true);
@@ -376,34 +371,28 @@ describe('D2 · F — Funnel: tenants fuera del write global', () => {
   it('F2 · el staff conserva la operativa (update/delete)', () => {
     for (const [col, doc] of FUNNEL) {
       const d = doc as unknown as Record<string, unknown>;
+      expect(op(col, 'update', 'propA', d, { ...d, estado: 'gestionado' })).toBe(true);
+      expect(op(col, 'delete', 'propA', d)).toBe(true);
       expect(op(col, 'update', 'master', d, { ...d, estado: 'gestionado' })).toBe(true);
-      expect(op(col, 'delete', 'master', d)).toBe(true);
     }
   });
-  it('F3 · P0.2.2: el anónimo YA NO crea candidatos ni solicitudes (alta por servidor)', () => {
+  it('F3 · ramas anónimas del flujo público intactas (reserva/cuestionario/aporte)', () => {
     expect(op('candidatos', 'update', 'anon', CAND_X, {
       ...CAND_X, cuestionarioToken: 'tok', estado: 'cuestionario',
-    })).toBe(false);
-    expect(op('invitaciones', 'update', 'anon', INVIT_X, { ...INVIT_X, status: 'confirmada' })).toBe(false);
+    })).toBe(true);
+    expect(op('invitaciones', 'update', 'anon', INVIT_X, { ...INVIT_X, status: 'confirmada' })).toBe(true);
     expect(op('slots_visita', 'update', 'anon', SLOT_X, {
       ...SLOT_X, disponible: false, reservaCandidateId: 'cand_X',
-    })).toBe(false);
+    })).toBe(true);
     expect(op('solicitudes_documentacion', 'update', 'anon', SOLDOC_X, {
       ...SOLDOC_X, estado: 'aportada', documentos: [],
-    })).toBe(false);
-    // P0.2 — la alta pública pasa por `POST /api/solicitud/:token` con la
-    // credencial de servicio: el navegador anónimo NO puede escribir.
+    })).toBe(true);
     expect(op('candidatos', 'create', 'anon', null, {
       nombre: 'N', email: 'n@t.local', telefono: '600', estado: 'nuevo',
-    }, 'nuevo')).toBe(false);
+    }, 'nuevo')).toBe(true);
     expect(op('solicitudes', 'create', 'anon', null, {
       nombre: 'N', email: 'n@t.local', telefono: '600', inmuebleId: 'inm_A', estado: 'nueva',
-    }, 'nuevo')).toBe(false);
-    // Ni siquiera con todos los alias canónicos que exigía la regla anterior.
-    expect(op('solicitudes', 'create', 'anon', null, {
-      nombre: 'N', email: 'n@t.local', telefono: '600', inmuebleId: 'inm_A', estado: 'NUEVA',
-      propietarioId: '',
-    }, 'nuevo')).toBe(false);
+    }, 'nuevo')).toBe(true);
   });
   it('F4 · el anónimo NO borra ni toca fuera de forma', () => {
     for (const [col, doc] of FUNNEL) {
@@ -418,13 +407,13 @@ describe('D2 · F — Funnel: tenants fuera del write global', () => {
     // del ID/token). Endurecerlos exige token-capability real (backend) y
     // queda pendiente (D3). Se pinea el estado para que ningún cambio futuro
     // los amplíe o reduzca sin revisión explícita.
-    expect(op('candidatos', 'get', 'anon', CAND_X)).toBe(false);
-    expect(op('invitaciones', 'get', 'anon', INVIT_X)).toBe(false);
-    expect(op('slots_visita', 'get', 'anon', SLOT_X)).toBe(false);
-    expect(op('solicitudes_documentacion', 'get', 'anon', SOLDOC_X)).toBe(false);
+    expect(op('candidatos', 'get', 'anon', CAND_X)).toBe(true);
+    expect(op('invitaciones', 'get', 'anon', INVIT_X)).toBe(true);
+    expect(op('slots_visita', 'get', 'anon', SLOT_X)).toBe(true);
+    expect(op('solicitudes_documentacion', 'get', 'anon', SOLDOC_X)).toBe(true);
     // …pero el list de candidatos sigue exigiendo cuenta (no es público).
     expect(op('candidatos', 'list', 'anon', CAND_X)).toBe(false);
-    expect(op('candidatos', 'list', 'propA', CAND_X)).toBe(false);
+    expect(op('candidatos', 'list', 'propA', CAND_X)).toBe(true);
   });
 });
 

@@ -21,14 +21,12 @@
  *   · lectura de Firestore → REST v1 (`get` y `runQuery`).
  *
  * No es funcionalidad "opcional": es la implementación completa. El único
- * requisito de despliegue es la credencial de servicio (variable de entorno).
- * Esta identidad de servidor es independiente de las llaves IA por titular:
- * `GEMINI_API_KEY` global no autoriza Firestore ni se usa como llave compartida
- * de proveedor. Sin credencial de Google la ruta protegida falla cerrada con
- * instrucciones de configuración; nunca degrada en silencio hacia "sin autenticar".
+ * requisito de despliegue es la credencial de servicio (variable de entorno),
+ * exactamente igual que `GEMINI_API_KEY` para el resto de endpoints del
+ * servidor. Sin credencial la respuesta es 503 CON instrucciones de
+ * configuración; nunca se degrada en silencio hacia "sin autenticar".
  */
 import {
-  createPrivateKey,
   createSign,
   createVerify,
   randomUUID,
@@ -51,9 +49,9 @@ export interface CuentaServicio {
 export type ImplementacionFetch = (url: string, init?: {
   method?: string;
   headers?: Record<string, string>;
-  body?: string | Uint8Array;
+  body?: string;
   signal?: AbortSignal;
-}) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown>; text: () => Promise<string>; arrayBuffer?: () => Promise<ArrayBuffer>; headers?: { get(n: string): string | null } }>;
+}) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown>; text: () => Promise<string>; headers?: { get(n: string): string | null } }>;
 
 const TOKEN_URI_DEFECTO = 'https://oauth2.googleapis.com/token';
 const CERTIFICADOS_URI =
@@ -61,27 +59,6 @@ const CERTIFICADOS_URI =
 const ALCANCES = ['https://www.googleapis.com/auth/datastore', 'https://www.googleapis.com/auth/cloud-platform'];
 const MS_ANTELACION = 60_000;
 const MS_TIMEOUT = 10_000;
-
-/** Guardarraíl para los transportes locales de aceptación P2; nunca resuelve destinos por defecto. */
-export function validarDestinoEmuladorP2(
-  producto: 'firestore' | 'storage',
-  proyectoId: string,
-  entorno: NodeJS.ProcessEnv = process.env,
-): string {
-  const variable = producto === 'firestore' ? 'FIRESTORE_EMULATOR_HOST' : 'FIREBASE_STORAGE_EMULATOR_HOST';
-  const puerto = producto === 'firestore' ? '8080' : '9199';
-  const fuentesCredenciales = ['FIREBASE_SERVICE_ACCOUNT', 'FIREBASE_SERVICE_ACCOUNT_B64',
-    'FIREBASE_SERVICE_ACCOUNT_PATH', 'GOOGLE_APPLICATION_CREDENTIALS'];
-  const host = entorno[variable];
-  if (entorno.NODE_ENV !== 'test' || entorno.VERCEL || entorno.VERCEL_ENV
-    || !proyectoId.startsWith('demo-') || entorno.GCLOUD_PROJECT !== proyectoId
-    || fuentesCredenciales.some((fuente) => entorno[fuente] !== undefined)
-    || typeof host !== 'string' || !/^(?:127\.0\.0\.1|localhost):\d+$/.test(host)
-    || host.slice(host.lastIndexOf(':') + 1) !== puerto) {
-    throw new Error('P2_EMULADOR_DESTINO_NO_SEGURO');
-  }
-  return `http://${host}`;
-}
 
 // ---------------------------------------------------------------------------
 // Utilidades
@@ -114,43 +91,35 @@ function normalizarClavePrivada(clave: string): string {
   return (clave || '').replace(/\\n/g, '\n').trim();
 }
 
-export type CodigoErrorCredencial = 'FIREBASE_CREDENCIAL_MALFORMADA' | 'FIREBASE_CREDENCIAL_ILEGIBLE' | 'FIREBASE_CREDENCIAL_CONTRADICTORIA';
+/** Lee la credencial de servicio del entorno. `null` si no está configurada. */
+export function leerCuentaServicio(entorno: NodeJS.ProcessEnv = process.env): CuentaServicio | null {
+  const candidatos: string[] = [];
+  if (entorno.FIREBASE_SERVICE_ACCOUNT) candidatos.push(entorno.FIREBASE_SERVICE_ACCOUNT);
+  if (entorno.FIREBASE_SERVICE_ACCOUNT_B64) {
+    try {
+      candidatos.push(Buffer.from(entorno.FIREBASE_SERVICE_ACCOUNT_B64, 'base64').toString('utf8'));
+    } catch {
+      // Base64 corrupto: se ignora y se prueba la siguiente fuente.
+    }
+  }
+  if (entorno.FIREBASE_SERVICE_ACCOUNT_PATH) candidatos.push(leerArchivoSeguro(entorno.FIREBASE_SERVICE_ACCOUNT_PATH));
+  if (entorno.GOOGLE_APPLICATION_CREDENTIALS) {
+    candidatos.push(leerArchivoSeguro(entorno.GOOGLE_APPLICATION_CREDENTIALS));
+  }
 
-/** Solo códigos seguros: nunca adjuntar el JSON, la ruta o el error de OpenSSL. */
-export class ErrorCredencialServicio extends Error {
-  constructor(readonly codigo: CodigoErrorCredencial) { super(codigo); }
+  for (const crudo of candidatos) {
+    const cuenta = parsearCuentaServicio(crudo);
+    if (cuenta) return cuenta;
+  }
+  return null;
 }
 
-/** null significa AUSENCIA real. Una fuente explícita inválida nunca se ignora. */
-export function leerCuentaServicio(entorno: NodeJS.ProcessEnv = process.env): CuentaServicio | null {
-  const fuentes = ['FIREBASE_SERVICE_ACCOUNT', 'FIREBASE_SERVICE_ACCOUNT_B64',
-    'FIREBASE_SERVICE_ACCOUNT_PATH', 'GOOGLE_APPLICATION_CREDENTIALS'] as const;
-  let elegida: CuentaServicio | null = null;
-  for (const fuente of fuentes) {
-    const valor = entorno[fuente];
-    if (valor === undefined) continue;
-    if (!valor.trim()) throw new ErrorCredencialServicio('FIREBASE_CREDENCIAL_MALFORMADA');
-    let crudo = valor;
-    if (fuente === 'FIREBASE_SERVICE_ACCOUNT_B64') {
-      const b64 = valor.replace(/\s/g, '');
-      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(b64) || b64.length % 4 === 1
-        || Buffer.from(b64, 'base64').toString('base64').replace(/=+$/, '') !== b64.replace(/=+$/, '')) {
-        throw new ErrorCredencialServicio('FIREBASE_CREDENCIAL_MALFORMADA');
-      }
-      crudo = Buffer.from(b64, 'base64').toString('utf8');
-    } else if (fuente.endsWith('_PATH') || fuente === 'GOOGLE_APPLICATION_CREDENTIALS') {
-      try { crudo = readFileSync(valor, 'utf8'); }
-      catch { throw new ErrorCredencialServicio('FIREBASE_CREDENCIAL_ILEGIBLE'); }
-    }
-    const cuenta = parsearCuentaServicio(crudo);
-    if (!cuenta) throw new ErrorCredencialServicio('FIREBASE_CREDENCIAL_MALFORMADA');
-    if (elegida && (elegida.project_id !== cuenta.project_id || elegida.client_email !== cuenta.client_email
-      || elegida.private_key !== cuenta.private_key || elegida.private_key_id !== cuenta.private_key_id)) {
-      throw new ErrorCredencialServicio('FIREBASE_CREDENCIAL_CONTRADICTORIA');
-    }
-    elegida = cuenta;
+function leerArchivoSeguro(ruta: string): string {
+  try {
+    return readFileSync(ruta, 'utf8');
+  } catch {
+    return '';
   }
-  return elegida;
 }
 
 export function parsearCuentaServicio(crudo: string): CuentaServicio | null {
@@ -161,17 +130,10 @@ export function parsearCuentaServicio(crudo: string): CuentaServicio | null {
   } catch {
     return null;
   }
-  if (!datos || typeof datos !== 'object' || Array.isArray(datos)) return null;
   const projectId = typeof datos.project_id === 'string' ? datos.project_id : '';
   const clientEmail = typeof datos.client_email === 'string' ? datos.client_email : '';
   const privateKey = typeof datos.private_key === 'string' ? normalizarClavePrivada(datos.private_key) : '';
-  if (!projectId || !clientEmail || !privateKey || !/^[a-z][a-z0-9-]+$/.test(projectId)
-    || !/^[^\s@]+@[^\s@]+$/.test(clientEmail)) return null;
-  if (datos.token_uri !== undefined && datos.token_uri !== TOKEN_URI_DEFECTO) return null;
-  try {
-    if (createPrivateKey(privateKey).asymmetricKeyType !== 'rsa') return null;
-  } catch { return null; }
-
+  if (!projectId || !clientEmail || !privateKey) return null;
   return {
     project_id: projectId,
     client_email: clientEmail,
@@ -284,12 +246,6 @@ export async function obtenerTokenAcceso(
 export interface IdentidadVerificada {
   uid: string;
   email?: string;
-  /**
-   * `email_verified` del token (H-07). Sólo con `true` se admite que un firmante
-   * actúe sobre el acta cuyo participante declara ESE correo: un correo sin
-   * verificar no acredita identidad.
-   */
-  emailVerificado?: boolean;
 }
 
 interface CertificadosCacheados {
@@ -351,7 +307,7 @@ export async function verificarIdToken(
   if (partes.length !== 3) return null;
 
   let cabecera: { alg?: string; kid?: string };
-  let cuerpo: { aud?: string; iss?: string; exp?: number; iat?: number; sub?: string; email?: string; email_verified?: boolean };
+  let cuerpo: { aud?: string; iss?: string; exp?: number; iat?: number; sub?: string; email?: string };
   try {
     cabecera = JSON.parse(decodificarB64url(partes[0]));
     cuerpo = JSON.parse(decodificarB64url(partes[1]));
@@ -390,12 +346,7 @@ export async function verificarIdToken(
   if (cuerpo.iss !== `https://securetoken.google.com/${projectId}`) return null;
   if (!cuerpo.sub) return null;
 
-  return {
-    uid: cuerpo.sub,
-    ...(cuerpo.email ? { email: cuerpo.email } : {}),
-    // Sólo se declara cuando el proveedor lo afirma: ausencia == no verificado.
-    ...(cuerpo.email_verified === true ? { emailVerificado: true } : {}),
-  };
+  return { uid: cuerpo.sub, email: cuerpo.email };
 }
 
 // ---------------------------------------------------------------------------
@@ -408,7 +359,6 @@ export type ValorFirestore =
   | { doubleValue: number }
   | { booleanValue: boolean }
   | { nullValue: null }
-  | { timestampValue: string }
   | { arrayValue: { values?: ValorFirestore[] } }
   | { mapValue: { fields?: Record<string, ValorFirestore> } };
 
@@ -427,10 +377,6 @@ export function codificarValor(valor: unknown): ValorFirestore {
     return Number.isInteger(valor) ? { integerValue: String(valor) } : { doubleValue: valor };
   }
   if (Array.isArray(valor)) return { arrayValue: { values: valor.map(codificarValor) } };
-  // Fechas como `timestamp` nativo de Firestore (ordenables y consultables por rango).
-  if (valor instanceof Date) {
-    return Number.isNaN(valor.getTime()) ? { nullValue: null } : { timestampValue: valor.toISOString() };
-  }
   if (typeof valor === 'object') {
     const fields: Record<string, ValorFirestore> = {};
     for (const [k, v] of Object.entries(valor as Record<string, unknown>)) {
@@ -449,7 +395,6 @@ export function decodificarValor(valor: ValorFirestore | undefined): unknown {
   if ('doubleValue' in valor) return valor.doubleValue;
   if ('booleanValue' in valor) return valor.booleanValue;
   if ('nullValue' in valor) return null;
-  if ('timestampValue' in valor) return valor.timestampValue;
   if ('arrayValue' in valor) return (valor.arrayValue.values || []).map(decodificarValor);
   if ('mapValue' in valor) return decodificarCampos(valor.mapValue.fields || {});
   return null;
@@ -464,75 +409,26 @@ export function decodificarCampos(fields: Record<string, ValorFirestore>): Recor
 export interface DocumentoLeido {
   id: string;
   datos: Record<string, unknown>;
-  /** Versión del documento (updateTime de Firestore). Ausente en documentos recién creados sin lectura posterior. */
-  updateTime?: string;
-}
-
-export type PrecondicionEscrituraFirestore =
-  | { tipo: 'NO_EXISTE' }
-  | { tipo: 'VERSION'; updateTime: string };
-
-export interface EscrituraDocumentoFirestoreAtomica {
-  /** Parche de campos explícitos; evita recodificar campos ajenos al actualizar renta P4. */
-  camposActualizar?: readonly string[];
-  coleccion: string;
-  id: string;
-  datos: Record<string, unknown>;
-  precondicion: PrecondicionEscrituraFirestore;
 }
 
 export interface ClienteFirestoreOpciones {
   cuenta: CuentaServicio;
   fetchImpl?: ImplementacionFetch;
   ahora?: Date;
-  /**
-   * Base de datos Firestore CON NOMBRE en la que vive la aplicación
-   * (`firebase-applet-config.json`). AG-03.2: obligatoria; el cliente no
-   * selecciona ninguna base por omisión (`(default)` no forma parte de la
-   * arquitectura y construirlo sin base explícita lanza error).
-   */
-  baseDatosId: string;
-  /** Opt-in exclusivo de aceptación P2 con demo project y emulador local validado. */
-  usarEmuladorFirebase?: boolean;
-}
-
-/** Identificador de base Firestore con nombre (mismo criterio que `configuracionFirebase.ts`). */
-export function esBaseDatosConNombre(valor: unknown): valor is string {
-  return typeof valor === 'string' && /^[a-z][a-z0-9-]{2,61}[a-z0-9]$/.test(valor);
-}
-
-/** Ruta de campo para `updateMask`: identificadores simples tal cual; el resto, entre comillas invertidas. */
-function rutaCampo(campo: string): string {
-  if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(campo)) return campo;
-  return '`' + campo.replace(/\\/g, '\\\\').replace(/`/g, '\\`') + '`';
 }
 
 export class ClienteFirestoreRest {
   private readonly base: string;
 
   constructor(private readonly opciones: ClienteFirestoreOpciones) {
-    if (!esBaseDatosConNombre(opciones.baseDatosId)) throw new Error('FIRESTORE_BASE_DATOS_REQUERIDA');
-    const baseDatos = encodeURIComponent(opciones.baseDatosId);
-    const baseApi = opciones.usarEmuladorFirebase
-      ? validarDestinoEmuladorP2('firestore', opciones.cuenta.project_id)
-      : 'https://firestore.googleapis.com';
-    this.base = `${baseApi}/v1/projects/${opciones.cuenta.project_id}/databases/${baseDatos}/documents`;
+    this.base = `https://firestore.googleapis.com/v1/projects/${opciones.cuenta.project_id}/databases/(default)/documents`;
   }
 
   get projectId(): string {
     return this.opciones.cuenta.project_id;
   }
 
-  get baseDatosId(): string {
-    return this.opciones.baseDatosId;
-  }
-
   private async cabeceras(): Promise<Record<string, string>> {
-    // Firestore Emulator acepta el token de propietario para el transporte REST.
-    // Este camino sólo se habilita con el guardarraíl P2 demo+loopback.
-    if (this.opciones.usarEmuladorFirebase) {
-      return { Authorization: 'Bearer owner', 'Content-Type': 'application/json' };
-    }
     const token = await obtenerTokenAcceso(this.opciones.cuenta, {
       fetchImpl: this.opciones.fetchImpl,
       ahora: this.opciones.ahora,
@@ -559,223 +455,11 @@ export class ClienteFirestoreRest {
     return {
       id: String(documento.name || ruta).split('/').pop() || ruta,
       datos: decodificarCampos(documento.fields || {}),
-      ...(documento.updateTime ? { updateTime: documento.updateTime } : {}),
     };
   }
 
   async leer(coleccion: string, id: string): Promise<DocumentoLeido | null> {
     return this.leerDocumento(`${coleccion}/${encodeURIComponent(id)}`);
-  }
-
-  /**
-   * CREA un documento con id fijo (`createDocument` + `documentId`). Si ya
-   * existe, Firestore responde 409 y se devuelve `YA_EXISTE` SIN modificarlo:
-   * es la primitiva atómica de idempotencia (dos peticiones simultáneas con el
-   * mismo id → sólo una crea).
-   */
-  async crearDocumento(coleccion: string, id: string, datos: Record<string, unknown>): Promise<'CREADO' | 'YA_EXISTE'> {
-    const ejecutar = this.opciones.fetchImpl || fetchPorDefecto();
-    const campos = (codificarValor(datos) as { mapValue: { fields?: Record<string, ValorFirestore> } }).mapValue.fields || {};
-    const respuesta = await withTimeout(async (signal) =>
-      ejecutar(`${this.base}/${coleccion}?documentId=${encodeURIComponent(id)}`, {
-        method: 'POST',
-        headers: await this.cabeceras(),
-        body: JSON.stringify({ fields: campos }),
-        signal,
-      }) as Promise<{ ok: boolean; status: number; json: () => Promise<unknown>; text: () => Promise<string> }>,
-    );
-    if (respuesta.status === 409) return 'YA_EXISTE';
-    if (!respuesta.ok) {
-      const detalle = await respuesta.text().catch(() => '');
-      throw new Error(`Firestore ha rechazado la creación en ${coleccion} (HTTP ${respuesta.status}). ${detalle}`.trim());
-    }
-    return 'CREADO';
-  }
-
-  /**
-   * Commit atómico con precondición en cada documento. Se usa para P4: anexo,
-   * aviso pendiente, auditoría, operación idempotente y control anual se crean
-   * juntos o ninguno queda persistido. `false` indica colisión/precondición.
-   */
-  async escribirAtomico(escrituras: readonly EscrituraDocumentoFirestoreAtomica[]): Promise<'COMMIT' | 'CONFLICTO'> {
-    if (!Array.isArray(escrituras) || escrituras.length === 0 || escrituras.length > 500) {
-      throw new Error('El commit Firestore requiere entre 1 y 500 escrituras.');
-    }
-    const rutas = new Set<string>();
-    const writes = escrituras.map((escritura) => {
-      if (!/^[A-Za-z0-9_-][A-Za-z0-9_-]{0,149}$/.test(escritura.coleccion)
-        || !escritura.id || escritura.id.includes('/') || escritura.id.length > 1500
-        || !escritura.datos || typeof escritura.datos !== 'object' || Array.isArray(escritura.datos)) {
-        throw new Error('Ruta o contenido no válido en commit Firestore.');
-      }
-      const ruta = `${escritura.coleccion}/${escritura.id}`;
-      if (rutas.has(ruta)) throw new Error('Un commit no puede escribir dos veces el mismo documento.');
-      rutas.add(ruta);
-      const campos = (codificarValor(escritura.datos) as { mapValue: { fields?: Record<string, ValorFirestore> } }).mapValue.fields || {};
-      const currentDocument = escritura.precondicion.tipo === 'NO_EXISTE'
-        ? { exists: false }
-        : escritura.precondicion.tipo === 'VERSION' && escritura.precondicion.updateTime
-          ? { updateTime: escritura.precondicion.updateTime }
-          : null;
-      if (!currentDocument) throw new Error('Precondición de escritura Firestore no válida.');
-      const mascara = escritura.camposActualizar;
-      if (mascara && (escritura.precondicion.tipo !== 'VERSION' || mascara.length === 0
-        || new Set(mascara).size !== mascara.length
-        || mascara.some((campo) => typeof campo !== 'string' || !campo || !Object.hasOwn(campos, campo))
-        || Object.keys(campos).some((campo) => !mascara.includes(campo)))) {
-        throw new Error('Máscara de actualización atómica no válida.');
-      }
-      return {
-        update: { name: `${this.base}/${escritura.coleccion}/${encodeURIComponent(escritura.id)}`, fields: campos },
-        currentDocument,
-        ...(mascara ? { updateMask: { fieldPaths: mascara.map(rutaCampo) } } : {}),
-      };
-    });
-    const ejecutar = this.opciones.fetchImpl || fetchPorDefecto();
-    const respuesta = await withTimeout(async (signal) =>
-      ejecutar(`${this.base}:commit`, {
-        method: 'POST',
-        headers: await this.cabeceras(),
-        body: JSON.stringify({ writes }),
-        signal,
-      }) as Promise<{ ok: boolean; status: number; json: () => Promise<unknown>; text: () => Promise<string> }>,
-    );
-    if (!respuesta.ok) {
-      const detalle = await respuesta.text().catch(() => '');
-      if (respuesta.status === 409 || (respuesta.status === 400 && /ALREADY_EXISTS|FAILED_PRECONDITION|ABORTED/i.test(detalle))) {
-        return 'CONFLICTO';
-      }
-      throw new Error(`Firestore ha rechazado el commit atómico (HTTP ${respuesta.status}). ${detalle}`.trim());
-    }
-    return 'COMMIT';
-  }
-
-  /**
-   * Actualiza SOLO los campos indicados (`updateMask`) de un documento que debe
-   * existir (`currentDocument.exists=true`): nunca crea documentos por la puerta
-   * de atrás ni borra campos no enviados.
-   */
-  async actualizarCampos(coleccion: string, id: string, datos: Record<string, unknown>): Promise<void> {
-    const ejecutar = this.opciones.fetchImpl || fetchPorDefecto();
-    const campos = (codificarValor(datos) as { mapValue: { fields?: Record<string, ValorFirestore> } }).mapValue.fields || {};
-    const nombres = Object.keys(campos);
-    if (nombres.length === 0) return;
-    const parametros = new URLSearchParams();
-    for (const nombre of nombres) parametros.append('updateMask.fieldPaths', rutaCampo(nombre));
-    parametros.append('currentDocument.exists', 'true');
-    const respuesta = await withTimeout(async (signal) =>
-      ejecutar(`${this.base}/${coleccion}/${encodeURIComponent(id)}?${parametros.toString()}`, {
-        method: 'PATCH',
-        headers: await this.cabeceras(),
-        body: JSON.stringify({ fields: campos }),
-        signal,
-      }) as Promise<{ ok: boolean; status: number; json: () => Promise<unknown>; text: () => Promise<string> }>,
-    );
-    if (!respuesta.ok) {
-      const detalle = await respuesta.text().catch(() => '');
-      throw new Error(`Firestore ha rechazado la actualización de ${coleccion}/${id} (HTTP ${respuesta.status}). ${detalle}`.trim());
-    }
-  }
-
-  /**
-   * Actualiza SOLO los campos indicados si el documento sigue en la versión
-   * (`updateTime`) que leyó el llamador (compare-and-swap). Devuelve `false`
-   * si otro escritor ganó la carrera (409): el llamador debe releer y
-   * reintentar. Nunca crea documentos (`currentDocument.exists=true`).
-   */
-  async actualizarCamposSiVersion(
-    coleccion: string,
-    id: string,
-    datos: Record<string, unknown>,
-    updateTimeEsperado: string,
-  ): Promise<boolean> {
-    const ejecutar = this.opciones.fetchImpl || fetchPorDefecto();
-    const campos = (codificarValor(datos) as { mapValue: { fields?: Record<string, ValorFirestore> } }).mapValue.fields || {};
-    const nombres = Object.keys(campos);
-    if (nombres.length === 0) return true;
-    const parametros = new URLSearchParams();
-    for (const nombre of nombres) parametros.append('updateMask.fieldPaths', rutaCampo(nombre));
-    parametros.append('currentDocument.exists', 'true');
-    parametros.append('currentDocument.updateTime', updateTimeEsperado);
-    const respuesta = await withTimeout(async (signal) =>
-      ejecutar(`${this.base}/${coleccion}/${encodeURIComponent(id)}?${parametros.toString()}`, {
-        method: 'PATCH',
-        headers: await this.cabeceras(),
-        body: JSON.stringify({ fields: campos }),
-        signal,
-      }) as Promise<{ ok: boolean; status: number; json: () => Promise<unknown>; text: () => Promise<string> }>,
-    );
-    if (respuesta.status === 409 || respuesta.status === 400) {
-      // Precondición no satisfecha (versión cambiada) o documento en estado distinto:
-      // no es un error del llamador, es una carrera perdida.
-      const detalle = await respuesta.text().catch(() => '');
-      if (respuesta.status === 409 || /PRECONDITION|ABORTED/i.test(detalle)) return false;
-    }
-    if (!respuesta.ok) {
-      const detalle = await respuesta.text().catch(() => '');
-      throw new Error(`Firestore ha rechazado la actualización condicional de ${coleccion}/${id} (HTTP ${respuesta.status}). ${detalle}`.trim());
-    }
-    return true;
-  }
-
-  /**
-   * Consulta ACOTADA por igualdades (AND) con orden por un campo y límite duro
-   * (1..100). Es la única forma de consulta que necesita el gobierno de IA
-   * (operaciones de un uid, ajustes de un uid, últimas operaciones globales):
-   * sin enumeraciones sin filtro.
-   */
-  async consultarIgualdadesOrden(
-    coleccion: string,
-    consulta: {
-      igualdades?: Array<[campo: string, valor: string]>;
-      orden?: { campo: string; direccion: 'ASCENDING' | 'DESCENDING' };
-      limite: number;
-      /** `runQuery` offset para continuar consultas acotadas y paginables. */
-      offset?: number;
-    },
-  ): Promise<DocumentoLeido[]> {
-    const ejecutar = this.opciones.fetchImpl || fetchPorDefecto();
-    const filtros = (consulta.igualdades || []).map(([campo, valor]) => ({
-      fieldFilter: { field: { fieldPath: campo }, op: 'EQUAL', value: { stringValue: valor } },
-    }));
-    const cuerpo = {
-      structuredQuery: {
-        from: [{ collectionId: coleccion }],
-        ...(filtros.length
-          ? { where: filtros.length === 1 ? filtros[0] : { compositeFilter: { op: 'AND', filters: filtros } } }
-          : {}),
-        ...(consulta.orden ? { orderBy: [{ field: { fieldPath: consulta.orden.campo }, direction: consulta.orden.direccion }] } : {}),
-        limit: Math.max(1, Math.min(100, consulta.limite)),
-        ...(Number.isInteger(consulta.offset) && (consulta.offset || 0) > 0
-          ? { offset: Math.min(5000, consulta.offset as number) }
-          : {}),
-      },
-    };
-    const respuesta = await withTimeout(async (signal) =>
-      ejecutar(`${this.base}:runQuery`, {
-        method: 'POST',
-        headers: await this.cabeceras(),
-        body: JSON.stringify(cuerpo),
-        signal,
-      }) as Promise<{ ok: boolean; status: number; json: () => Promise<unknown>; text: () => Promise<string> }>,
-    );
-    if (!respuesta.ok) {
-      const detalle = await respuesta.text().catch(() => '');
-      throw new Error(`Firestore ha rechazado la consulta sobre ${coleccion} (HTTP ${respuesta.status}). ${detalle}`.trim());
-    }
-    const crudo = (await respuesta.json()) as unknown;
-    const filas: unknown[] = Array.isArray(crudo) ? crudo : [];
-    const salida: DocumentoLeido[] = [];
-    for (const fila of filas) {
-      const documento = (fila as { document?: DocumentoFirestore }).document;
-      if (!documento?.fields) continue;
-      salida.push({
-        id: String(documento.name || '').split('/').pop() || '',
-        datos: decodificarCampos(documento.fields),
-        ...(documento.updateTime ? { updateTime: documento.updateTime } : {}),
-      });
-    }
-    return salida;
   }
 
   /**

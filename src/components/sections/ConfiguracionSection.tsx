@@ -1,15 +1,8 @@
 import { inmueblesOperativos } from '../../utils/bajaPatrimonialInmueble';
-import {
-  FIREBASE_BASE_DATOS_ID,
-  FIREBASE_PROYECTO_ID,
-  avisoTopologiaCustodia,
-} from '../../lib/entornoFirebase';
+import { FIREBASE_PROYECTO_ID } from '../../lib/entornoFirebase';
 import React, { useState, useRef } from 'react';
 import { UserProfile, Candidato, Inmueble } from '../../types';
 import { ImportExportPanel } from './ImportExportPanel';
-// IA · FASE 9 — alta guiada de la llave propia del usuario (Vía 2).
-import { AltaGuiadaLlaveIA } from '../ia/AltaGuiadaLlaveIA';
-import { ACEPTAR_IMPORTACION, validarNombreFicheroImportacion } from '../../lib/importExport/formato';
 import {
   User,
   Settings,
@@ -53,15 +46,6 @@ export const ConfiguracionSection: React.FC<ConfiguracionSectionProps> = ({
   const [jsonPaste, setJsonPaste] = useState('');
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  /**
-   * Fichero entregado al panel canónico cuando el JSON no trae la forma legacy.
-   * Antes, un JSON que no fuera `{inmuebles| candidatos}` se rechazaba aquí con
-   * «El archivo JSON debe contener un array de "inmuebles" o "candidatos"»: era
-   * la causa real de que «no se pudiera cargar el JSON» (el export del propio
-   * ERP usa `records`). Ahora ese mismo botón continúa en el importador
-   * canónico, que acepta JSON/XLSX/CSV de las dos aplicaciones.
-   */
-  const [ficheroCanonico, setFicheroCanonico] = useState<{ nombre: string; bytes: Uint8Array } | null>(null);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -107,42 +91,17 @@ export const ConfiguracionSection: React.FC<ConfiguracionSectionProps> = ({
     }
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setImportStatus(null);
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    // La extensión no decide nada (Android entrega documentos sin extensión o
-    // con nombre genérico): si el contenido es legible, se procesa.
-    const errorNombre = validarNombreFicheroImportacion(file.name, bytes);
-    const texto = new TextDecoder('utf-8').decode(bytes);
-    // 1) Forma LEGACY (interoperabilidad con la otra app de AI Studio):
-    //    `{ inmuebles: [...], candidatos: [...] }`.
-    let legacy: unknown = null;
-    try {
-      legacy = JSON.parse(texto);
-    } catch {
-      legacy = null;
-    }
-    if (legacy !== null && typeof legacy === 'object'
-      && (Array.isArray((legacy as { inmuebles?: unknown }).inmuebles)
-        || Array.isArray((legacy as { candidatos?: unknown }).candidatos))) {
-      handleProcessImport(texto);
-      return;
-    }
-    // 2) Cualquier otro formato (export del propio ERP, JSON del Gestor
-    //    Patrimonial, XLSX, CSV): lo procesa el importador canónico del panel,
-    //    por el MISMO camino que su selector de archivos.
-    if (errorNombre && !texto.trim().startsWith('{') && !texto.trim().startsWith('[')) {
-      setImportStatus(errorNombre);
-      return;
-    }
-    setFicheroCanonico({ nombre: file.name, bytes });
-    setImportStatus(
-      'Este archivo no tiene la forma de sincronización {inmuebles|candidatos}: se procesa con el importador '
-      + 'canónico (JSON/CSV/XLSX) que está justo debajo, con previsualización y sin escribir nada hasta que lo '
-      + 'autorices.',
-    );
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const content = event.target?.result as string;
+      if (content) {
+        handleProcessImport(content);
+      }
+    };
+    reader.readAsText(file);
   };
 
   return (
@@ -214,9 +173,6 @@ export const ConfiguracionSection: React.FC<ConfiguracionSectionProps> = ({
             </div>
           </div>
         </div>
-
-        {/* IA · FASE 9 — Llave de IA (clave propia): alta guiada, estado sin secretos y tutorial PDF. */}
-        <AltaGuiadaLlaveIA />
 
         {/* General Pre-selection Parameters */}
         <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-2xs space-y-4">
@@ -297,8 +253,8 @@ export const ConfiguracionSection: React.FC<ConfiguracionSectionProps> = ({
             <input
               type="file"
               ref={fileInputRef}
-              onChange={(e) => void handleFileUpload(e)}
-              accept={ACEPTAR_IMPORTACION}
+              onChange={handleFileUpload}
+              accept=".json"
               className="hidden"
             />
           </div>
@@ -324,11 +280,7 @@ export const ConfiguracionSection: React.FC<ConfiguracionSectionProps> = ({
 
         {/* Importación / Exportación canónica (erp-import-export-v1). El bloque
             legacy de sincronización superior se conserva intacto. */}
-        <ImportExportPanel
-          inmuebles={inmuebles}
-          ficheroExterno={ficheroCanonico}
-          onFicheroExternoConsumido={() => setFicheroCanonico(null)}
-        />
+        <ImportExportPanel inmuebles={inmuebles} />
 
         {/* Módulo de Aseguradoras de Impago */}
         {onOpenConfigAseguradoras && (
@@ -389,21 +341,8 @@ export const ConfiguracionSection: React.FC<ConfiguracionSectionProps> = ({
             <div className="bg-slate-800/80 p-3 rounded-xl border border-slate-700">
               <span className="text-emerald-400 font-mono font-bold block" data-testid="proyecto-firebase-activo">{FIREBASE_PROYECTO_ID}</span>
               <span className="text-[11px] text-slate-400">ID del proyecto Firebase activo.</span>
-              <span className="text-[11px] text-slate-400 block mt-1">
-                Base de datos: <span className="font-mono text-slate-300" data-testid="base-datos-firebase-activa">{FIREBASE_BASE_DATOS_ID}</span>
-              </span>
             </div>
           </div>
-          {avisoTopologiaCustodia() && (
-            <div
-              role="note"
-              data-testid="aviso-topologia-custodia"
-              className="text-[11px] text-amber-200 bg-amber-900/30 border border-amber-700/60 rounded-xl p-3 mt-3"
-            >
-              <span className="font-bold">Custodia de documentos (AG-03): </span>
-              {avisoTopologiaCustodia()}
-            </div>
-          )}
         </div>
 
         {/* Form Actions */}

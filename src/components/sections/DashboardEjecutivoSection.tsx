@@ -1,5 +1,3 @@
-import { EtiquetaSimulacion } from '../common/EtiquetaSimulacion';
-import { estadoInmuebleEtiqueta, valorConsta } from '../../lib/inmuebleCompletitud';
 import { inmueblesOperativos } from '../../utils/bajaPatrimonialInmueble';
 /**
  * CENTRO DE CONTROL EJECUTIVO DEL ERP — DASHBOARD PRINCIPAL
@@ -229,7 +227,7 @@ export const DashboardEjecutivoSection: React.FC<DashboardEjecutivoProps> = ({
         subs.push(
           subscribeAuditLogs((items) => {
             setAuditLogs(items);
-          })
+          }, currentUser)
         );
       }
       setLoadingOps(false);
@@ -979,12 +977,12 @@ export const DashboardEjecutivoSection: React.FC<DashboardEjecutivoProps> = ({
                     <div key={inm.id} className="flex items-center justify-between p-2.5 rounded-xl border border-slate-100 hover:border-slate-200 bg-slate-50/60">
                       <div className="min-w-0">
                         <p className="text-sm font-bold text-slate-900 truncate">{inm.direccion}</p>
-                        <p className="text-[11px] text-slate-500 truncate">{inm.ciudad} · {inm.modalidadAlquiler || 'completo'} · {estadoInmuebleEtiqueta(inm)}</p>
+                        <p className="text-[11px] text-slate-500 truncate">{inm.ciudad} · {inm.modalidadAlquiler || 'completo'} · {inm.estado}</p>
                       </div>
                       <div className="text-right shrink-0 ml-3">
-                        <p className="text-xs font-bold text-slate-900">{valorConsta(inm.precio) ? `${formatEuro(inm.precio)}/mes` : 'Precio pendiente'}</p>
+                        <p className="text-xs font-bold text-slate-900">{formatEuro(inm.precio)}/mes</p>
                         <span className={`inline-block mt-0.5 px-2 py-0.5 rounded-full text-[10px] font-bold ${inm.estado === 'alquilado' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}`}>
-                          {estadoInmuebleEtiqueta(inm)}
+                          {inm.estado}
                         </span>
                       </div>
                     </div>
@@ -1139,7 +1137,6 @@ export const DashboardEjecutivoSection: React.FC<DashboardEjecutivoProps> = ({
               <Sparkles className="w-5 h-5 text-indigo-600" />
               Asistente contextual IA — Preparado
             </h2>
-            <div className="mb-2"><EtiquetaSimulacion id="asistenteIA" compacto /></div>
             <p className="text-xs text-indigo-800 leading-relaxed">
               Hueco arquitectónico reservado para futuro asistente contextual que consumirá los mismos motores existentes (cobrosEngine, gastosEngine, incidenciasEngine, reportingEngine) sin duplicar lógica ni crear segunda fuente de verdad.
             </p>

@@ -35,15 +35,10 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { useDialogoAccesible } from '../accesibilidad/dialogo';
-import { mensajeDeErrorUsuario } from '../feedback/mensajes';
 
 interface PortalSolicitudPublicaViewProps {
   inmueble: Inmueble;
-  /**
-   * AG-01: debe rechazar si la solicitud no se ha persistido. La vista solo
-   * muestra el acuse de recibo cuando esta promesa resuelve.
-   */
-  onCompleteSolicitud: (solicitud: SolicitudAlquiler, candidato: Candidato, honeypot?: string) => Promise<void> | void;
+  onCompleteSolicitud: (solicitud: SolicitudAlquiler, candidato: Candidato) => void;
 }
 
 export const PortalSolicitudPublicaView: React.FC<PortalSolicitudPublicaViewProps> = ({
@@ -92,9 +87,6 @@ export const PortalSolicitudPublicaView: React.FC<PortalSolicitudPublicaViewProp
   // Status flags
   const [submitted, setSubmitted] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  // P0.2.3 — campo honeypot: invisible para personas, visible para bots.
-  const [honeypot, setHoneypot] = useState('');
 
   // UX-7 §6: capa que ya se comporta como diálogo (título y cierre propios) →
   // mismo patrón que el resto: el foco entra, `Escape` cancela, el foco vuelve
@@ -144,13 +136,11 @@ export const PortalSolicitudPublicaView: React.FC<PortalSolicitudPublicaViewProp
     }
   };
 
-  const handleSubmitFinal = async () => {
-    if (isSubmitting) return;
+  const handleSubmitFinal = () => {
     if (!consentimientoAceptado) {
       setErrorMsg('Debes aceptar el consentimiento de privacidad antes de enviar.');
       return;
     }
-    setErrorMsg('');
 
     // Build questionnaire responses
     const respuestasArray: RespuestaIncidencia[] = PREGUNTAS_INCIDENCIAS.map((preg) => {
@@ -333,23 +323,8 @@ export const PortalSolicitudPublicaView: React.FC<PortalSolicitudPublicaViewProp
       perfilOperativo: 85,
     };
 
-    // AG-01: el acuse de recibo es posterior a la persistencia real. Si
-    // Firestore deniega el alta (p. ej. falta una clave exigida por la regla)
-    // o falla la red, se conserva el formulario y se informa del error.
-    setIsSubmitting(true);
-    try {
-      await onCompleteSolicitud(newSolicitud, newCandidate, honeypot);
-      setSubmitted(true);
-    } catch (err) {
-      setErrorMsg(
-        mensajeDeErrorUsuario(
-          err,
-          'No se ha podido enviar la solicitud. Comprueba la conexión e inténtalo de nuevo.'
-        )
-      );
-    } finally {
-      setIsSubmitting(false);
-    }
+    onCompleteSolicitud(newSolicitud, newCandidate);
+    setSubmitted(true);
   };
 
   if (submitted) {
@@ -390,18 +365,6 @@ export const PortalSolicitudPublicaView: React.FC<PortalSolicitudPublicaViewProp
   return (
     <div className="min-h-screen bg-slate-100/90 py-4 sm:py-8 px-3 sm:px-6 font-sans text-slate-800 antialiased">
       <div className="max-w-2xl mx-auto space-y-4">
-        {/* P0.2.3 — honeypot: fuera de la vista, sin etiqueta ni tabulación. */}
-        <input
-          type="text"
-          name="_hp"
-          value={honeypot}
-          onChange={(e) => setHoneypot(e.target.value)}
-          autoComplete="off"
-          tabIndex={-1}
-          aria-hidden="true"
-          data-testid="honeypot-solicitud"
-          style={{ position: 'absolute', left: '-9999px', width: 1, height: 1, opacity: 0 }}
-        />
         {/* Header Bar */}
         <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-xs flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -1104,12 +1067,10 @@ export const PortalSolicitudPublicaView: React.FC<PortalSolicitudPublicaViewProp
               <button
                 type="button"
                 onClick={handleSubmitFinal}
-                disabled={isSubmitting}
-                aria-busy={isSubmitting}
-                className="px-8 py-3 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 text-white rounded-2xl font-black text-xs uppercase tracking-wider shadow-lg transition-all inline-flex items-center gap-2"
+                className="px-8 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl font-black text-xs uppercase tracking-wider shadow-lg transition-all inline-flex items-center gap-2"
               >
                 <CheckCircle2 className="w-4 h-4" />
-                <span>{isSubmitting ? 'Enviando solicitud…' : 'Finalizar y Enviar Solicitud'}</span>
+                <span>Finalizar y Enviar Solicitud</span>
               </button>
             </div>
           </div>

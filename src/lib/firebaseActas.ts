@@ -11,15 +11,13 @@ import {
   type QuerySnapshot,
 } from 'firebase/firestore';
 import { reportarErrorGuardado, reportarErrorLectura } from '../estadoDatos/canalIncidencias';
-// AG-03.2: motor mediado por el servidor (autoriza contra la base Firestore con nombre).
-import { ref, uploadBytes, getDownloadURL, deleteObject, getBytes } from './custodiaDocumental/almacenServidor';
-import { sha256DeBytes } from './expedienteDocumental/gestor';
-import { evaluarIntegridad, type ResultadoVerificacion } from './expedienteDocumental/documentosProfesionales';
-import { db, storage, sanitizeObjectForFirestore, type DataAccessScope } from './firebase';
+import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
+import { db, storage, sanitizeObjectForFirestore, esScopeMaster, type DataAccessScope } from './firebase';
 import type {
   Acta,
   EvidenciaActa,
   IncidenciaActa,
+  OtpActa,
   FirmaActa,
 } from '../types/actas';
 
@@ -27,6 +25,7 @@ import type {
 const ACTAS_COL = collection(db, 'actas');
 const EVIDENCIAS_ACTA_COL = collection(db, 'actas_evidencias');
 const INCIDENCIAS_ACTA_COL = collection(db, 'actas_incidencias');
+const OTP_ACTA_COL = collection(db, 'actas_otp');
 
 function subscribeColeccionPropietarioActas<T extends { id: string; ownerId?: string }>(
   col: ReturnType<typeof collection>,
@@ -45,7 +44,7 @@ function subscribeColeccionPropietarioActas<T extends { id: string; ownerId?: st
     callback([]);
     return () => {};
   }
-  if (!scope || scope.tipoPerfil !== 'PROPIETARIO') {
+  if (!scope || (scope.tipoPerfil !== 'PROPIETARIO' && esScopeMaster(scope))) {
     return onSnapshot(col, mapear, onError);
   }
   const pid = scope.propietarioId;
@@ -132,7 +131,7 @@ export function subscribeEvidenciasActa(
     return () => {};
   }
 
-  if (!scope || scope.tipoPerfil !== 'PROPIETARIO') {
+  if (!scope || (scope.tipoPerfil !== 'PROPIETARIO' && esScopeMaster(scope))) {
     return onSnapshot(query(EVIDENCIAS_ACTA_COL, where('actaId', '==', actaId)), mapear, onError);
   }
   const pid = scope.propietarioId;
@@ -192,7 +191,7 @@ export function subscribeIncidenciasActa(
     return () => {};
   }
 
-  if (!scope || scope.tipoPerfil !== 'PROPIETARIO') {
+  if (!scope || (scope.tipoPerfil !== 'PROPIETARIO' && esScopeMaster(scope))) {
     return onSnapshot(query(INCIDENCIAS_ACTA_COL, where('actaId', '==', actaId)), mapear, onError);
   }
   const pid = scope.propietarioId;
@@ -233,16 +232,68 @@ export async function deleteIncidenciaActaFirestore(id: string): Promise<void> {
   }
 }
 
+// ---- OTP ----
+export function subscribeOtpPorActa(
+  actaId: string,
+  callback: (items: OtpActa[]) => void,
+  scope?: DataAccessScope
+): Unsubscribe {
+  const mapear = (snap: QuerySnapshot) => {
+    const items: OtpActa[] = [];
+    snap.forEach((ds) => items.push({ id: ds.id, ...ds.data() } as OtpActa));
+    callback(items);
+  };
+  const onError = (err: unknown) => reportarErrorLectura('actas', err, 'Firestore actas_otp snapshot error:');
+
+  if (scope?.tipoPerfil === 'PROFESIONAL') {
+    callback([]);
+    return () => {};
+  }
+
+  if (!scope || (scope.tipoPerfil !== 'PROPIETARIO' && esScopeMaster(scope))) {
+    return onSnapshot(query(OTP_ACTA_COL, where('actaId', '==', actaId)), mapear, onError);
+  }
+  const pid = scope.propietarioId;
+  if (!pid) {
+    callback([]);
+    return () => {};
+  }
+  return onSnapshot(
+    query(OTP_ACTA_COL, where('actaId', '==', actaId), where('ownerId', '==', pid)),
+    mapear,
+    onError
+  );
+}
+
+export async function saveOtpActaFirestore(otp: OtpActa): Promise<void> {
+  try {
+    // Limpieza obligatoria: un OTP usado/expirado/bloqueado no conserva el código
+    // temporal en texto plano (merge:true no borra campos omitidos ⇒ null explícita).
+    const payload: OtpActa & { codigoPlainTemporal?: string | null } =
+      otp.usado || otp.estado !== 'ACTIVO'
+        ? { ...otp, codigoPlainTemporal: null }
+        : otp;
+    const clean = sanitizeObjectForFirestore(payload);
+    await setDoc(doc(db, 'actas_otp', otp.id), clean, { merge: true });
+  } catch (err) {
+    reportarErrorGuardado('actas', err, 'Error saving OTP acta:');
+    throw err;
+  }
+}
+
+export async function getOtpActaFirestore(otpId: string): Promise<OtpActa | null> {
+  const snap = await getDoc(doc(db, 'actas_otp', otpId));
+  if (!snap.exists()) return null;
+  return { id: snap.id, ...snap.data() } as OtpActa;
+}
+
 // ---- STORAGE EVIDENCIAS ----
-// P3: la evidencia y el PDF se suben con su huella SHA-256 (también como
-// metadato personalizado del objeto) para poder verificar después que el
-// contenido almacenado es el que se registró. Sin fallback: un fallo propaga.
 export async function uploadEvidenciaActaStorage(
   ownerId: string,
   actaId: string,
   file: File | Blob,
   fileName: string
-): Promise<{ url: string; storagePath: string; sha256: string; tamanoBytes: number }> {
+): Promise<{ url: string; storagePath: string }> {
   const ownerSeg = (ownerId || 'sin_asignar').replace(/[^a-zA-Z0-9._-]/g, '_');
   const actaSeg = (actaId || 'acta').replace(/[^a-zA-Z0-9._-]/g, '_');
   const safeName = (fileName || 'evidencia.jpg').replace(/[^a-zA-Z0-9._-]/g, '_');
@@ -251,11 +302,9 @@ export async function uploadEvidenciaActaStorage(
 
   const fileRef = ref(storage, storagePath);
   const mime = (file as File).type || (safeName.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const sha256 = await sha256DeBytes(bytes);
 
   const uploadWork = (async () => {
-    await uploadBytes(fileRef, bytes, { contentType: mime, customMetadata: { sha256, actaId: actaSeg } });
+    await uploadBytes(fileRef, file, { contentType: mime });
     return getDownloadURL(fileRef);
   })();
 
@@ -264,29 +313,7 @@ export async function uploadEvidenciaActaStorage(
   if (!url || typeof url !== 'string') {
     throw new Error('La subida de la evidencia ha tardado demasiado. Revisa la conexión e inténtalo de nuevo.');
   }
-  return { url, storagePath, sha256, tamanoBytes: bytes.byteLength };
-}
-
-/**
- * P3: recupera los bytes de un archivo de acta con la sesión actual (reglas de
- * Storage) y compara su huella con la registrada. No modifica el acta.
- */
-export async function verificarArchivoActaStorage(
-  storagePath: string,
-  esperado: { sha256?: string; tamanoBytes?: number }
-): Promise<ResultadoVerificacion> {
-  if (!esperado.sha256) return { estado: 'NO_VERIFICABLE', motivo: 'SIN_HUELLA_REGISTRADA' };
-  try {
-    const bytes = new Uint8Array(await getBytes(ref(storage, storagePath)));
-    return evaluarIntegridad(
-      { sha256: esperado.sha256, tamanoBytes: esperado.tamanoBytes ?? bytes.byteLength },
-      { sha256: await sha256DeBytes(bytes), tamanoBytes: bytes.byteLength }
-    );
-  } catch (err) {
-    const code = (err as { code?: string })?.code;
-    if (code === 'storage/object-not-found') return { estado: 'OBJETO_AUSENTE' };
-    return { estado: 'NO_VERIFICABLE', motivo: code || 'desconocido' };
-  }
+  return { url, storagePath };
 }
 
 export async function deleteEvidenciaActaStorage(storagePath?: string): Promise<void> {
@@ -312,16 +339,14 @@ export async function uploadPdfActaStorage(
   actaId: string,
   pdfBlob: Blob,
   fileName: string
-): Promise<{ url: string; storagePath: string; sha256: string; tamanoBytes: number }> {
+): Promise<{ url: string; storagePath: string }> {
   const ownerSeg = (ownerId || 'sin_asignar').replace(/[^a-zA-Z0-9._-]/g, '_');
   const actaSeg = (actaId || 'acta').replace(/[^a-zA-Z0-9._-]/g, '_');
   const safeName = (fileName || 'acta.pdf').replace(/[^a-zA-Z0-9._-]/g, '_');
   const storagePath = `actas_pdfs/${ownerSeg}/${actaSeg}/${safeName}`;
 
   const fileRef = ref(storage, storagePath);
-  const bytes = new Uint8Array(await pdfBlob.arrayBuffer());
-  const sha256 = await sha256DeBytes(bytes);
-  await uploadBytes(fileRef, bytes, { contentType: 'application/pdf', customMetadata: { sha256, actaId: actaSeg } });
+  await uploadBytes(fileRef, pdfBlob, { contentType: 'application/pdf' });
   const url = await getDownloadURL(fileRef);
-  return { url, storagePath, sha256, tamanoBytes: bytes.byteLength };
+  return { url, storagePath };
 }

@@ -50,8 +50,6 @@ const CUENTA: CuentaServicio = {
   private_key: privadaPem,
   private_key_id: 'kid-demo',
 };
-/** AG-03.2: el cliente REST exige SIEMPRE una base con nombre (no existe selección por omisión). */
-const BASE_DATOS_PRUEBA = 'base-de-prueba';
 
 function respuesta(datos: unknown, opciones: { status?: number; headers?: Record<string, string> } = {}) {
   const status = opciones.status ?? 200;
@@ -124,8 +122,7 @@ describe('credencial de servicio', () => {
 
   it('sin credencial ⇒ null (y por tanto 503 accionable, nunca degradación)', () => {
     expect(leerCuentaServicio({})).toBeNull();
-    // Contrato autorizado: la configuración malformada ya no equivale a ausencia.
-    expect(() => leerCuentaServicio({ FIREBASE_SERVICE_ACCOUNT: '{no es json' })).toThrow('FIREBASE_CREDENCIAL_MALFORMADA');
+    expect(leerCuentaServicio({ FIREBASE_SERVICE_ACCOUNT: '{no es json' })).toBeNull();
   });
 
   it('parsearCuentaServicio exige project_id, client_email y private_key', () => {
@@ -251,7 +248,7 @@ describe('Firestore REST', () => {
   const fetchToken = vi.fn(async () => respuesta({ access_token: 'tok', expires_in: 3600 })) as never;
 
   it('lee un documento y decodifica los campos', async () => {
-    const cliente = new ClienteFirestoreRest({ cuenta: CUENTA, baseDatosId: BASE_DATOS_PRUEBA, fetchImpl: comoFetch(async (url: string, init?: { signal?: AbortSignal }) => {
+    const cliente = new ClienteFirestoreRest({ cuenta: CUENTA, fetchImpl: comoFetch(async (url: string, init?: { signal?: AbortSignal }) => {
       if (String(url).includes('oauth2')) return respuesta({ access_token: 'tok', expires_in: 3600 });
       if (String(url).endsWith('/inmuebles/inm-1')) {
         return respuesta({
@@ -269,7 +266,7 @@ describe('Firestore REST', () => {
 
   it('la consulta por prefijo va LIMITADA y acotada por el término', async () => {
     let cuerpoEnviado = '';
-    const cliente = new ClienteFirestoreRest({ cuenta: CUENTA, baseDatosId: BASE_DATOS_PRUEBA, fetchImpl: comoFetch(async (url: string, init?: { body?: string }) => {
+    const cliente = new ClienteFirestoreRest({ cuenta: CUENTA, fetchImpl: comoFetch(async (url: string, init?: { body?: string }) => {
       if (String(url).includes('oauth2')) return respuesta({ access_token: 'tok', expires_in: 3600 });
       cuerpoEnviado = init?.body || '';
       return respuesta([{ document: { name: 'projects/p/databases/(default)/documents/propietarios/p1', fields: { nombre: { stringValue: 'Ana' } } } }]);
@@ -283,12 +280,12 @@ describe('Firestore REST', () => {
   });
 
   it('sin prefijo no se consulta nada (sin enumeración global)', async () => {
-    const cliente = new ClienteFirestoreRest({ cuenta: CUENTA, baseDatosId: BASE_DATOS_PRUEBA, fetchImpl: fetchToken });
+    const cliente = new ClienteFirestoreRest({ cuenta: CUENTA, fetchImpl: fetchToken });
     await expect(cliente.consultarPrefijo('propietarios', 'nombre', '', 25)).resolves.toEqual([]);
   });
 
   it('propaga los errores de Firestore', async () => {
-    const cliente = new ClienteFirestoreRest({ cuenta: CUENTA, baseDatosId: BASE_DATOS_PRUEBA, fetchImpl: async () => respuesta('denegado', { status: 403 }) } as never);
+    const cliente = new ClienteFirestoreRest({ cuenta: CUENTA, fetchImpl: async () => respuesta('denegado', { status: 403 }) } as never);
     await expect(cliente.leer('inmuebles', 'x')).rejects.toThrow(/403/);
   });
 
@@ -312,67 +309,4 @@ describe('Firestore REST', () => {
     expect(decodificarValor({ booleanValue: false })).toBe(false);
     expect(decodificarValor({ nullValue: null })).toBeNull();
   });
-});
-
-// P4-B: contrato del transporte existente. fetch/OAuth son dobles; NO prueba Firestore real.
-describe('P4-B · commit REST con renta canónica e historial', () => {
-  const escrituras = [
-    { coleccion: 'contratos_formalizacion', id: 'contrato-fixture', datos: { rentaMensual: 1224 }, camposActualizar: ['rentaMensual'],
-      precondicion: { tipo: 'VERSION' as const, updateTime: '2026-10-01T00:00:00.000Z' } },
-    ...['anexos_actualizacion_renta', 'avisos_actualizacion_renta', 'auditoria_actualizacion_renta',
-      'actualizacion_renta_operaciones', 'actualizacion_renta_controles'].map((coleccion) => ({
-      coleccion, id: 'fixture', datos: { contratoId: 'contrato-fixture', fechaEfectividad: '2026-10-01' },
-      precondicion: { tipo: 'NO_EXISTE' as const },
-    })),
-  ];
-
-  it('envía las seis escrituras en una única llamada commit, con CAS y create-only', async () => {
-    const commits: Record<string, any>[] = [];
-    const fetchImpl = comoFetch(async (url, init) => {
-      if (url === 'https://oauth2.googleapis.com/token') return respuesta({ access_token: 'fixture', expires_in: 3600 });
-      expect(url).toContain('/databases/p4-fixture/documents:commit');
-      expect(init?.method).toBe('POST');
-      commits.push(JSON.parse(init!.body!));
-      return respuesta({ writeResults: escrituras.map(() => ({ updateTime: '2026-10-01T12:00:00Z' })) });
-    });
-    const cliente = new ClienteFirestoreRest({ cuenta: CUENTA, fetchImpl, baseDatosId: 'p4-fixture' });
-    await expect(cliente.escribirAtomico(escrituras)).resolves.toBe('COMMIT');
-    expect(commits).toHaveLength(1);
-    expect(commits[0].writes).toHaveLength(6);
-    expect(commits[0].writes[0].currentDocument).toEqual({ updateTime: '2026-10-01T00:00:00.000Z' });
-    expect(commits[0].writes[0].updateMask).toEqual({ fieldPaths: ['rentaMensual'] });
-    expect(decodificarCampos(commits[0].writes[0].update.fields)).toEqual({ rentaMensual: 1224 });
-    for (const write of commits[0].writes.slice(1)) {
-      expect(write.currentDocument).toEqual({ exists: false });
-      expect(write.updateMask).toBeUndefined();
-    }
-  });
-
-  it('propaga fallo o conflicto del commit sin confirmación falsa ni escrituras separadas', async () => {
-    for (const status of [400, 409, 503]) {
-      let commits = 0;
-      const cliente = new ClienteFirestoreRest({ cuenta: CUENTA, baseDatosId: BASE_DATOS_PRUEBA, fetchImpl: comoFetch(async (url) => {
-        if (url === 'https://oauth2.googleapis.com/token') return respuesta({ access_token: 'fixture', expires_in: 3600 });
-        expect(url.endsWith('/documents:commit')).toBe(true);
-        commits++;
-        return respuesta('FAILED_PRECONDITION', { status });
-      }) });
-      if (status === 503) await expect(cliente.escribirAtomico(escrituras)).rejects.toThrow('503');
-      else await expect(cliente.escribirAtomico(escrituras)).resolves.toBe('CONFLICTO');
-      expect(commits).toBe(1);
-    }
-  });
-
-  it('rechaza máscaras que borrarían campos o carecen de CAS antes de acceder a la red', async () => {
-    const fetchImpl = vi.fn();
-    const cliente = new ClienteFirestoreRest({ cuenta: CUENTA, baseDatosId: BASE_DATOS_PRUEBA, fetchImpl: comoFetch(fetchImpl) });
-    for (const escritura of [
-      { ...escrituras[0], camposActualizar: [] },
-      { ...escrituras[0], camposActualizar: ['inexistente'] },
-      { ...escrituras[0], datos: { rentaMensual: undefined } },
-      { ...escrituras[0], precondicion: { tipo: 'NO_EXISTE' as const } },
-    ]) await expect(cliente.escribirAtomico([escritura])).rejects.toThrow('Máscara');
-    expect(fetchImpl).not.toHaveBeenCalled();
-  });
-
 });

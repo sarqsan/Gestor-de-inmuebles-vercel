@@ -46,10 +46,7 @@ export type SectionType =
   | 'mis_asignaciones'
   | 'mi_perfil'
   // CAPA TRANSVERSAL §6 (Fase 1): Centro de Ayuda
-  | 'ayuda'
-  // FASE A (2026-10-16): bandeja interna de avisos con estado REAL de entrega
-  // (solo lectura de `notificaciones`, nunca cambia cobros ni reenvía).
-  | 'avisos';
+  | 'ayuda';
 
 export type CandidateStatus =
   | 'nuevo'
@@ -588,134 +585,6 @@ export interface Inmueble {
   fechaVenta?: string;
   /** Bajas anteriores del inmueble: el histórico patrimonial NUNCA se borra. */
   historialBajas?: BajaPatrimonial[];
-
-  // ---------------------------------------------------------------------------
-  // IMPORTACIÓN PATRIMONIAL — datos DECLARADOS por el archivo de origen
-  // ---------------------------------------------------------------------------
-  // Equivalencia con el Gestor Patrimonial de referencia (que ya los importa):
-  //   porcentajeSueloCatastral    ↔ landValuePercent        («% Suelo Catastral»)
-  //   amortizacionAnualDeclarada  ↔ amortizationAmount      («Amortización Anual (€)»)
-  //   rentaMensualDeclarada       ↔ monthlyRent             («Renta Mensual (€)»)
-  //   gastosAnualesDeclarados     ↔ expensesCommunity/IBI/Insurance/Repairs
-  //   fechaRegistroPatrimonial    ↔ registrationDate        («Fecha Registro»)
-  //   inquilinoDeclarado          ↔ tenantName / tenantDni
-  //   titularidadDeclarada        ↔ ownershipPercentageUser1/2 + owner
-  //
-  // El sufijo «Declarad*» es deliberado: son datos del ARCHIVO, no cálculos ni
-  // estados del ERP. Concretamente:
-  //  · `amortizacionAnualDeclarada` NO es la amortización fiscal (el ERP la
-  //    calcula; este valor no la sobrescribe ni la duplica);
-  //  · `rentaMensualDeclarada` NO es la renta vigente (la fija el contrato) y
-  //    NUNCA se escribe en `precio` (el precio de la ficha pública);
-  //  · `fechaRegistroPatrimonial` NO es `fechaAdquisicion` (hecho distinto);
-  //  · `gastosAnualesDeclarados` son AGREGADOS anuales: no se convierten en
-  //    gastos individuales ni se suman a los movimientos detallados;
-  //  · `titularidadDeclarada` NO crea titularidades: los porcentajes quedan
-  //    declarados y PENDIENTES hasta que se asignen a un titular existente.
-  /** Porcentaje de suelo catastral declarado (0–100]. No se deduce ni se reparte. */
-  porcentajeSueloCatastral?: number;
-  /** Fecha de registro patrimonial declarada (≠ `fechaAdquisicion`). */
-  fechaRegistroPatrimonial?: string;
-  /** Amortización anual declarada por el origen (dato histórico, ≠ cálculo fiscal). */
-  amortizacionAnualDeclarada?: number;
-  /** Renta mensual declarada por el origen (≠ renta vigente del contrato ≠ `precio`). */
-  rentaMensualDeclarada?: number;
-  /** Agregados anuales de gasto declarados (no generan movimientos detallados). */
-  gastosAnualesDeclarados?: GastosAnualesDeclaradosInmueble;
-  /** Inquilino declarado en el archivo (no acredita ningún arrendamiento). */
-  inquilinoDeclarado?: InquilinoDeclaradoInmueble;
-  /** Titularidad declarada en el archivo, pendiente de resolución explícita. */
-  titularidadDeclarada?: TitularidadDeclaradaInmueble;
-  /** Evidencia completa de la importación (valores originales y motivos). */
-  datosImportadosHistoricos?: DatosImportadosHistoricosInmueble;
-}
-
-/**
- * Agregados ANUALES de gasto declarados en el origen. Se conservan como
- * agregados (nunca como movimientos individuales: no traen fecha ni devengo) y
- * con su categoría, para que sean verificables sin re-sumar el detalle.
- */
-export interface GastosAnualesDeclaradosInmueble {
-  comunidad?: number;
-  ibi?: number;
-  reparaciones?: number;
-  seguro?: number;
-  /** Ejercicio declarado; `null` = no consta (jamás se inventa un año). */
-  ejercicio?: number | null;
-}
-
-/** Inquilino tal cual lo declara el archivo (evidencia, no relación creada). */
-export interface InquilinoDeclaradoInmueble {
-  nombre?: string;
-  dni?: string;
-}
-
-/**
- * Titularidad declarada por el archivo. Los porcentajes son DATOS DEL ARCHIVO:
- * mientras no se resuelvan a un titular existente (asignación humana explícita)
- * no se crea ninguna `titularidad` ni se reparte nada.
- */
-export interface TitularidadDeclaradaInmueble {
-  /** Texto libre de la columna «Titularidad» (evidencia; no identifica a nadie). */
-  texto?: string;
-  porcentajePropietario1?: number;
-  porcentajePropietario2?: number;
-  /** Valores originales ilegibles (fuera de rango / no numéricos). */
-  porcentajesNoInterpretables?: Array<{ ranura: 1 | 2; valorOriginal: unknown; motivo: string }>;
-  /** `true` sólo si una persona asignó los porcentajes a titulares existentes. */
-  resuelta?: boolean;
-  /** Titulares a los que se resolvió cada ranura, si se resolvió. */
-  titularidadResuelta?: Array<{ ranura: 1 | 2; propietarioId: string }>;
-}
-
-/** Naturaleza de un dato declarado en el origen que NO es un campo del modelo. */
-export type ClaseDatoImportado =
-  /** Importe anual agregado (comunidad, IBI, reparaciones, seguro…). */
-  | 'AGREGADO_ANUAL'
-  /** Dato histórico declarado (amortización anual, fecha de registro, renta…). */
-  | 'HISTORICO_DECLARADO'
-  /** Relación (titularidad, inquilino) que exige resolución humana explícita. */
-  | 'RELACION_PENDIENTE';
-
-/** Estado de un dato declarado importado. */
-export type EstadoDatoImportado = 'CONSERVADO' | 'PENDIENTE_RESOLUCION';
-
-/** Un dato declarado en el origen, conservado con su trazabilidad completa. */
-export interface DatoImportadoDeclarado {
-  /** Cabecera/columna exacta de la que procede (p. ej. «Gastos IBI (€)»). */
-  campoOrigen: string;
-  /** Clave estable de conservación (p. ej. `gastoAnual.ibi`). */
-  clave: string;
-  clase: ClaseDatoImportado;
-  /** Valor normalizado cuando es interpretable (número/fecha/texto). */
-  valor: unknown;
-  /** Valor tal cual venía en el archivo (evidencia; nunca se reescribe). */
-  valorOriginal: unknown;
-  /** Ejercicio declarado; `null` = no consta (jamás se inventa). */
-  ejercicio: number | null;
-  /** Categoría cuando el propio campo la determina. */
-  categoria?: string;
-  estado: EstadoDatoImportado;
-  /** Por qué se conserva y en qué estado queda. */
-  motivo: string;
-}
-
-/** Bloque persistido en `inmuebles/{id}.datosImportadosHistoricos`. */
-export interface DatosImportadosHistoricosInmueble {
-  schemaVersion: number;
-  importRunId: string;
-  migrationRunId?: string;
-  sourceFile: string;
-  sourceRecordId: string;
-  importadoEn: string;
-  importadoPor: string | null;
-  /** Todos los datos declarados conservados (con su valor original). */
-  datosDeclarados: DatoImportadoDeclarado[];
-  /**
-   * Suma INFORMATIVA de los agregados anuales declarados del MISMO ejercicio
-   * cuando consta. NUNCA se añade a los movimientos detallados (no se duplica).
-   */
-  totalAgregadosAnualesDeclarados?: number;
 }
 
 export type CategoriaInventario =
@@ -1019,20 +888,6 @@ export type ModalidadContractual =
   | 'LOCAL_USO_DISTINTO'
   | 'HABITACION';
 
-/** Evidencia explícita de la cláusula de revisión de renta; nunca se infiere. */
-export interface EvidenciaClausulaActualizacionRenta {
-  estado: 'ACREDITADA' | 'AUSENTE_CONFIRMADA' | 'NO_ACREDITADA';
-  textoExtracto?: string;
-  referenciaDocumental?: string;
-  mecanismo?: 'IRAV' | 'IPC' | 'IGC' | 'SIN_DETALLAR' | 'OTRO';
-}
-
-/** Alcance de uso documentado para una habitación o arrendamiento temporal. */
-export interface EvidenciaUsoActualizacionRenta {
-  usoHabitacion?: 'VIVIENDA_HABITUAL' | 'VIVIENDA_TEMPORAL';
-  referenciaDocumental?: string;
-}
-
 /** Motivo/tipo por el que un contrato alcanza un estado terminal. */
 export type TipoFinalizacionContrato =
   | 'FINALIZACION_NATURAL'
@@ -1290,21 +1145,7 @@ export interface ContratoFormalizacion {
   fianzaLegalImporte: number;
   garantiaAdicionalMeses: number; // Máximo 2 según LAU
   garantiaAdicionalImporte: number;
-  /** Fecha en que empieza la vigencia económica/posesoria; no sustituye a la fecha de celebración. */
   fechaInicioContrato: string; // YYYY-MM-DD
-  /** Fecha de celebración/firma acreditada; se usa para seleccionar cohorte normativa, nunca como aniversario por defecto. */
-  fechaCelebracionContrato?: string; // YYYY-MM-DD
-  /** Evidencia documental de pacto de actualización o de su ausencia confirmada. */
-  evidenciaClausulaActualizacionRenta?: EvidenciaClausulaActualizacionRenta;
-  /** Referencia al historial P4 inmutable; rentaMensual sigue siendo la renta canónica. */
-  actualizacionRentaVigente?: {
-    anexoId: string; fechaEfectividad: string; rentaAnterior: number;
-    versionCalculo: string; confirmadoPorUid: string; confirmadoEn: string;
-  };
-  /** Referencia verificable al contrato original asociado a la evidencia anterior. */
-  referenciaContratoActualizacionRenta?: string;
-  /** Evidencia de uso necesaria para clasificar temporada/habitación sin inferencias. */
-  evidenciaUsoActualizacionRenta?: EvidenciaUsoActualizacionRenta;
   fechaFinContrato?: string; // YYYY-MM-DD (fecha de finalización, extinción o salida del inquilino)
   esVigente?: boolean; // Indica si es el contrato actualmente activo/en vigor para el inmueble
   modalidadAlquiler?: 'completo' | 'habitaciones';
@@ -1327,7 +1168,7 @@ export interface ContratoFormalizacion {
   clausulasPersonalizadas: ClausulaPersonalizada[];
 
   // ---- GAP 2: MODALIDAD CONTRACTUAL Y CICLO DE VIDA ----
-  /** Modalidad jurídica del contrato (ver ModalidadContractual). P4 no la infiere: si falta, exige revisión. */
+  /** Modalidad jurídica del contrato (ver ModalidadContractual). Si no existe, se infiere del resto de datos. */
   modalidadContractual?: ModalidadContractual;
   /** Finalidad o uso pactado (actividad en locales, uso concreto en temporada/habitación). */
   finalidadUso?: string;
@@ -1416,64 +1257,6 @@ export interface JustificanteCobro {
   fechaSubida: string;
   subidoPor?: string;
   notas?: string;
-}
-
-/** Estado del flujo documental P2; no es el estado del dinero/cobro. */
-export type EstadoJustificanteCobro =
-  | 'SUBIENDO'
-  | 'ERROR_SUBIDA'
-  | 'PENDIENTE_REVISION'
-  | 'ACEPTADO'
-  | 'RECHAZADO';
-
-export type ActorJustificanteCobro = 'INQUILINO' | 'PROPIETARIO' | 'GESTOR';
-export type MetodoPagoDeclaradoJustificante = 'transferencia' | 'domiciliacion' | 'bizum' | 'efectivo' | 'otro';
-
-/** Vista pública del registro privado `justificantes_cobro` servida por API autorizada. */
-export interface RegistroJustificanteCobro {
-  id: string;
-  contratoId: string;
-  cobroPeriodoId: string;
-  propietarioId: string;
-  inmuebleId: string;
-  estado: EstadoJustificanteCobro;
-  version: number;
-  intento: number;
-  nombreArchivo: string;
-  tipoMime: string;
-  tamanoBytes: number;
-  importeDeclarado: number;
-  fechaPagoDeclarada: string;
-  metodoPagoDeclarado: MetodoPagoDeclaradoJustificante;
-  subidoEn: string;
-  actualizadoEn: string;
-  subidoPorUsuarioId: string;
-  revisadoEn?: string;
-  revisadoPorUsuarioId?: string;
-  motivoRevision?: string;
-}
-
-/** Evento inmutable de `justificantes_cobro_auditoria`; rectificaciones añaden eventos. */
-export interface EventoAuditoriaJustificanteCobro {
-  id: string;
-  justificanteId: string;
-  contratoId: string;
-  cobroPeriodoId: string;
-  accion: 'SUBIDA_INICIADA' | 'REINTENTO_SUBIDA' | 'PRESENTADO' | 'ERROR_SUBIDA'
-    | 'ACEPTADO' | 'RECHAZADO' | 'RECTIFICADO';
-  estadoAnterior?: EstadoJustificanteCobro;
-  estadoNuevo: EstadoJustificanteCobro;
-  creadoEn: string;
-  actor: ActorJustificanteCobro;
-  actorUsuarioId: string;
-  motivo?: string;
-  nombreArchivo?: string;
-  tipoMime?: string;
-  tamanoBytes?: number;
-  importeDeclarado?: number;
-  fechaPagoDeclarada?: string;
-  metodoPagoDeclarado?: MetodoPagoDeclaradoJustificante;
-  archivoDisponible: boolean;
 }
 
 export interface HistorialCobroItem {
@@ -1643,23 +1426,6 @@ export interface Gasto {
   ejercicioFiscal?: number;
   documento?: { id: string; nombre: string; url: string; storagePath?: string };
   documentos?: { id: string; nombre: string; url: string; storagePath?: string }[];
-  /** P5: extracción OCR trazable; campos reconocidos separados de lo confirmado por el usuario. */
-  facturaOcr?: {
-    version: 1;
-    sha256Documento: string;
-    claveDeduplicacion: string;
-    procesadoEl: string;
-    confianzaOcr: number;
-    camposReconocidos: Record<string, string>;
-    camposConfirmados: Record<string, string>;
-    documentoId?: string;
-    nifProveedor?: string;
-    numeroFactura?: string;
-    baseImponible?: number;
-    tipoIva?: number;
-    importeIva?: number;
-    otrosImpuestos?: number;
-  };
   inmuebleDireccion?: string;
 
   // Trazabilidad
@@ -1921,8 +1687,6 @@ export interface SolicitudSeguroImpago {
   // BLOQUE 5: RESPUESTA DE ASEGURADORA
   fechaRecepcionRespuesta?: string;
   dictamenAseguradora: DictamenAseguradora;
-  /** Etiqueta textual que acompaña al dictamen; si procede de la lectura automática, es texto de la IA. */
-  dictamenTexto?: string;
   importeMaximoAsegurable?: number;
   primaAnualCalculada?: number;
   condicionesEstipuladas?: string[];

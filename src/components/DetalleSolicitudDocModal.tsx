@@ -11,6 +11,7 @@ import {
 } from '../types';
 import {
   getSolicitudDocEstadoInfo,
+  generarMensajeWhatsappSolicitud,
 } from '../utils/documentTemplates';
 import {
   X,
@@ -20,6 +21,7 @@ import {
   Clock,
   AlertTriangle,
   ExternalLink,
+  MessageSquare,
   Copy,
   Check,
   Calendar,
@@ -37,13 +39,13 @@ import {
 } from 'lucide-react';
 import { confirmar } from '../feedback/confirmacion';
 import { useDialogoAccesible } from '../accesibilidad/dialogo';
-import { solicitarIA } from '../lib/clienteIA';
 
 interface DetalleSolicitudDocModalProps {
   solicitud: SolicitudDocumentacion;
   candidato?: Candidato | null;
   onClose: () => void;
   onUpdateSolicitud: (updated: SolicitudDocumentacion) => Promise<void>;
+  onOpenWhatsapp?: (url: string) => void;
   onUpdateCandidateDocs?: (candidateId: string, docs: DocumentoAnalizado[]) => void;
 }
 
@@ -52,10 +54,12 @@ export const DetalleSolicitudDocModal: React.FC<DetalleSolicitudDocModalProps> =
   candidato,
   onClose,
   onUpdateSolicitud,
+  onOpenWhatsapp,
   onUpdateCandidateDocs,
 }) => {
   const [solState, setSolState] = useState<SolicitudDocumentacion>(solicitud);
   const [copiedLink, setCopiedLink] = useState<boolean>(false);
+  const [copiedMsg, setCopiedMsg] = useState<boolean>(false);
   const [correctionTargetId, setCorrectionTargetId] = useState<string | null>(null);
   const [correctionReason, setCorrectionReason] = useState<string>('');
   const [previewFile, setPreviewFile] = useState<ArchivoAportado | null>(null);
@@ -100,6 +104,26 @@ export const DetalleSolicitudDocModal: React.FC<DetalleSolicitudDocModalProps> =
     setTimeout(() => setCopiedLink(false), 2500);
   };
 
+  const handleCopyWhatsappText = () => {
+    const msg = generarMensajeWhatsappSolicitud(solState);
+    navigator.clipboard.writeText(msg);
+    setCopiedMsg(true);
+    setTimeout(() => setCopiedMsg(false), 2500);
+  };
+
+  const handleOpenWhatsappClick = () => {
+    const msg = generarMensajeWhatsappSolicitud(solState);
+    const cleanPhone = solState.candidatoTelefono.replace(/[^0-9]/g, '');
+    const phoneWithPrefix = cleanPhone.startsWith('34') ? cleanPhone : `34${cleanPhone}`;
+    const whatsappUrl = `https://wa.me/${phoneWithPrefix}?text=${encodeURIComponent(msg)}`;
+
+    if (onOpenWhatsapp) {
+      onOpenWhatsapp(whatsappUrl);
+    } else {
+      window.open(whatsappUrl, '_blank');
+    }
+  };
+
   // Helper: Run Gemini AI analysis on a document item's attached files
   const handleRunAiAnalysisForDoc = async (item: ItemDocumentoSolicitado) => {
     if (!item.archivos || item.archivos.length === 0) return;
@@ -107,18 +131,22 @@ export const DetalleSolicitudDocModal: React.FC<DetalleSolicitudDocModalProps> =
     setAnalyzingDocIds((prev) => [...prev, item.id]);
 
     try {
-      const response = await solicitarIA('/api/analizar-documento', {
-        documentBase64: file.base64Data,
-        documentUrl: file.url,
-        mimeType: file.mimeType || 'application/pdf',
-        filename: file.nombreArchivo,
-        tipoHint: item.tipo,
-        candidatoManualData: {
-          nombre: candidato?.nombre || solState.candidatoNombre,
-          ingresosNetos: candidato?.ingresosNetos,
-          tipoEmpleo: candidato?.tipoEmpleo,
-          tipoContrato: candidato?.tipoContrato,
-        },
+      const response = await fetch('/api/analizar-documento', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          documentBase64: file.base64Data,
+          documentUrl: file.url,
+          mimeType: file.mimeType || 'application/pdf',
+          filename: file.nombreArchivo,
+          tipoHint: item.tipo,
+          candidatoManualData: {
+            nombre: candidato?.nombre || solState.candidatoNombre,
+            ingresosNetos: candidato?.ingresosNetos,
+            tipoEmpleo: candidato?.tipoEmpleo,
+            tipoContrato: candidato?.tipoContrato,
+          },
+        }),
       });
 
       const result = await response.json();
@@ -452,6 +480,13 @@ export const DetalleSolicitudDocModal: React.FC<DetalleSolicitudDocModalProps> =
                 </a>
               </div>
 
+              <button
+                onClick={handleOpenWhatsappClick}
+                className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold flex items-center gap-1.5 shadow-xs transition-colors"
+              >
+                <MessageSquare className="w-3.5 h-3.5" />
+                <span>Recordar por WhatsApp</span>
+              </button>
             </div>
           </div>
 

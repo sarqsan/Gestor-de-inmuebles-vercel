@@ -19,11 +19,10 @@
  * Las dependencias son inyectables para poder probar los códigos reales.
  */
 import type { Request, Response } from 'express';
-import { buscarTitulares } from './backendTitulares.js';
+import { buscarTitulares } from './backendTitulares';
 import type { DependenciasBackendTitulares } from './backendTitulares';
 
-/** Token `Bearer` de la cabecera Authorization ('' si no hay). Reutilizado por el núcleo de IA. */
-export function tokenDe(req: Request): string {
+function tokenDe(req: Request): string {
   const cabecera = req.headers?.authorization;
   if (typeof cabecera !== 'string') return '';
   return cabecera.replace(/^Bearer\s+/i, '').trim();
@@ -50,7 +49,6 @@ export function crearManejadorBuscarTitulares(deps: DependenciasBackendTitulares
       ok: false,
       error: resultado.motivo,
       detalle: resultado.detalle,
-      ...(resultado.codigoConfiguracion ? { codigoConfiguracion: resultado.codigoConfiguracion } : {}),
     });
   };
 }

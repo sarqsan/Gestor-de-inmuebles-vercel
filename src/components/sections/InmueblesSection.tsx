@@ -1,5 +1,3 @@
-import { esEmailMaster } from '../../lib/masterAdmin';
-import { tokenUsuarioActual } from '../../lib/busquedaTitularesServidor';
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import {
   Inmueble,
@@ -108,14 +106,11 @@ import {
   Paperclip,
 } from 'lucide-react';
 import { confirmar } from '../../feedback/confirmacion';
-import type { PeticionTransmision, ResultadoTransmision } from '../../lib/transmisionPatrimonialFirestore';
 import { ejecutarOperacion } from '../../feedback/operaciones';
 import { ErrorCampo, ResumenErrores, claseEntrada } from '../formularios/CampoFormulario';
 import { hayErrores, resumenErrores, validarFormulario } from '../../formularios/validacion';
 import { useDialogoAccesible } from '../../accesibilidad/dialogo';
 import type { ErroresFormulario } from '../../formularios/validacion';
-import { DatosPendientesInmueble } from './DatosPendientesInmueble';
-import { estadoInmuebleEtiqueta, precioMensualTexto, valorConsta, valorNumericoEditable } from '../../lib/inmuebleCompletitud';
 import { avisarOperacion } from '../../feedback/canalFeedback';
 import { propsInteraccion } from '../../accesibilidad/interaccion';
 
@@ -150,14 +145,6 @@ interface InmueblesSectionProps {
   onOpenLinkModal?: (inmueble: Inmueble) => void;
   onOpenConfigurarAgenda?: (inmuebleId?: string) => void;
   onUpdateInmueble?: (inmueble: Inmueble) => void;
-  /**
-   * K.2-C — TRANSMISIÓN PATRIMONIAL (H1). Cambiar el titular ECONÓMICO de un
-   * inmueble no es una edición ordinaria: lo resuelve la operación atómica
-   * `transmitirInmuebleFirestore` (K.2-B2), que cierra la titularidad del
-   * transmitente, abre la del adquirente y sincroniza el índice. Sin esta
-   * propiedad la sección NO transmite (y tampoco cambia el canónico a medias).
-   */
-  onTransmitirInmueble?: (peticion: PeticionTransmision) => Promise<ResultadoTransmision>;
   onDeleteSlot?: (slotId: string) => void;
   onDeleteSlotsBatch?: (slotIds: string[]) => void;
   onUpdateSlot?: (slot: VisitSlot) => void;
@@ -211,7 +198,6 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
   onOpenLinkModal,
   onOpenConfigurarAgenda,
   onUpdateInmueble,
-  onTransmitirInmueble,
   onDeleteSlot,
   onDeleteSlotsBatch,
   onUpdateSlot,
@@ -290,14 +276,12 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
   const [editTab, setEditTab] = useState<'general' | 'fiscal' | 'titulares'>('general');
   const [editDireccion, setEditDireccion] = useState('');
   const [editCiudad, setEditCiudad] = useState('');
-  // Valores «undefined» = no indicado (inmueble importado incompleto). Nunca se
-  // rellenan con 0 ni con un valor por defecto: al guardar se conserva lo existente.
-  const [editPrecio, setEditPrecio] = useState<number | undefined>(undefined);
-  const [editFianza, setEditFianza] = useState<number | undefined>(undefined);
-  const [editHabitaciones, setEditHabitaciones] = useState<number | undefined>(undefined);
-  const [editBanos, setEditBanos] = useState<number | undefined>(undefined);
-  const [editSuperficie, setEditSuperficie] = useState<number | undefined>(undefined);
-  const [editEstado, setEditEstado] = useState<'disponible' | 'alquilado' | undefined>(undefined);
+  const [editPrecio, setEditPrecio] = useState<number>(850);
+  const [editFianza, setEditFianza] = useState<number>(1);
+  const [editHabitaciones, setEditHabitaciones] = useState<number>(2);
+  const [editBanos, setEditBanos] = useState<number>(1);
+  const [editSuperficie, setEditSuperficie] = useState<number>(75);
+  const [editEstado, setEditEstado] = useState<'disponible' | 'alquilado'>('disponible');
   const [editDescripcion, setEditDescripcion] = useState('');
   const [editImagenUrl, setEditImagenUrl] = useState('');
 
@@ -508,7 +492,7 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
    */
   const esAdminTitularidades =
     currentUser?.tipoPerfil === 'ADMINISTRADOR' ||
-    esEmailMaster(currentUser?.email);
+    (currentUser?.email || '').trim().toLowerCase() === 'sarqsan2@gmail.com';
   const puedoLeerTitularidadesDe = (inm: Inmueble): boolean =>
     puedeLeerTitularidades
       ? puedeLeerTitularidades(inm)
@@ -822,9 +806,9 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
     setInmuebleToEdit(inm);
     setEditTab(defaultTab);
     setEditDireccion(inm.direccion);
-    setEditCiudad(inm.ciudad ?? '');
+    setEditCiudad(inm.ciudad);
     setEditPrecio(inm.precio);
-    setEditFianza(inm.fianzaMeses);
+    setEditFianza(inm.fianzaMeses || 1);
     setEditHabitaciones(inm.habitaciones);
     setEditBanos(inm.banos);
     setEditSuperficie(inm.superficie);
@@ -882,16 +866,9 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
     setCatastroConsultando(true);
     setCatastroAviso(null);
     try {
-      // P0.2.4: el endpoint exige un ID token verificado en el servidor.
-      const idToken = await tokenUsuarioActual();
-      if (!idToken) {
-        setCatastroAviso({ tipo: 'err', texto: 'Inicia sesión para consultar el Catastro.' });
-        setCatastroConsultando(false);
-        return;
-      }
       const resp = await fetch('/api/catastro/consultar', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ referenciaCatastral: ref }),
       });
       const j = await resp.json();
@@ -920,8 +897,7 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
       { direccion: editDireccion, ciudad: editCiudad },
       {
         direccion: { etiqueta: 'Dirección del Inmueble', obligatorio: true },
-        // Información pendiente admisible: la ciudad se puede completar después.
-        ciudad: { etiqueta: 'Ciudad', obligatorio: false },
+        ciudad: { etiqueta: 'Ciudad', obligatorio: true },
       }
     );
     if (hayErrores(validos) || !inmuebleToEdit || !onUpdateInmueble) {
@@ -933,28 +909,10 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
       return;
     }
 
-    // K.2-C — EDICIÓN ORDINARIA vs TRANSMISIÓN PATRIMONIAL.
-    // El selector «Titular del inmueble» designa al titular ECONÓMICO
-    // (`propietarioId`). Elegir a otro distinto del canónico actual NO es una
-    // edición ordinaria: es una TRANSMISIÓN, y la resuelve la operación atómica
-    // de K.2-B2 (cierra la titularidad de A, abre la de B y sincroniza el
-    // índice). Aquí sólo se detecta; más abajo se exige confirmación explícita.
-    const canonicoActualId = (inmuebleToEdit.propietarioId || '').trim();
-    const seleccionadoId = (editSelectedPropId || '').trim();
-    const esTransmision = Boolean(canonicoActualId && seleccionadoId && seleccionadoId !== canonicoActualId);
-
-    // H2 — el titular FISCAL principal ya declarado NO se pisa en una edición
-    // ordinaria (K.2-B1: `propietarioPrincipalId` puede divergir legítimamente
-    // del canónico). Sólo cuando el inmueble no tiene ninguno se deriva del
-    // titular seleccionado, que es el comportamiento histórico respaldado por
-    // los tests. En una transmisión el principal lo fija la propia operación.
-    const principalDeclaradoId = (inmuebleToEdit.propietarioPrincipalId || '').trim();
-    const principalOrdinarioId = principalDeclaradoId || (esTransmision ? '' : seleccionadoId);
-
-    // TITULARES: el inmueble sólo se relaciona con FICHAS EXISTENTES. La
-    // instantánea fiscal se LEE de la ficha del principal EFECTIVO; si no hay
-    // ficha (inmueble heredado), los datos guardados se conservan intactos.
-    const titularPrincipalEdit = propietarios.find((p) => p.id === principalOrdinarioId);
+    // TITULARES: el inmueble sólo se relaciona con FICHAS EXISTENTES. Si hay una
+    // ficha seleccionada, su instantánea fiscal se LEE de ella; si no la hay (ficha
+    // heredada de un inmueble antiguo), los datos guardados se conservan intactos.
+    const titularPrincipalEdit = propietarios.find((p) => p.id === editSelectedPropId);
     const propPrincipal: PropietarioFiscal = titularPrincipalEdit
       ? fiscalDesdePropietario(titularPrincipalEdit)
       : (inmuebleToEdit.datosFiscales?.propietarioPrincipal || {
@@ -998,25 +956,21 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
     const updated: Inmueble = {
       ...inmuebleToEdit,
       direccion: editDireccion,
-      // Vacía = no indicada: conserva la ciudad existente (nunca escribe una cadena vacía).
-      ciudad: editCiudad.trim() || inmuebleToEdit.ciudad,
-      precio: editPrecio ?? inmuebleToEdit.precio,
-      fianzaMeses: editFianza ?? inmuebleToEdit.fianzaMeses,
-      habitaciones: editHabitaciones ?? inmuebleToEdit.habitaciones,
-      banos: editBanos ?? inmuebleToEdit.banos,
-      superficie: editSuperficie ?? inmuebleToEdit.superficie,
-      estado: editEstado ?? inmuebleToEdit.estado,
+      ciudad: editCiudad,
+      precio: editPrecio,
+      fianzaMeses: editFianza,
+      habitaciones: editHabitaciones,
+      banos: editBanos,
+      superficie: editSuperficie,
+      estado: editEstado,
       modalidadAlquiler: editModalidadAlquiler,
       descripcion: editDescripcion.trim() || undefined,
       imagenUrl: editImagenUrl.trim() || inmuebleToEdit.imagenUrl,
       referenciaCatastral: editReferenciaCatastral.trim() || undefined,
       datosCatastrales,
       codigoPostal: editCodigoPostal.trim() || undefined,
-      // K.2-C: una edición ordinaria NUNCA transmite. El canónico se conserva
-      // (sólo se fija si el inmueble heredado no tenía ninguno).
-      propietarioId: canonicoActualId || seleccionadoId || undefined,
-      // H2: se preserva el principal fiscal declarado; no se iguala al canónico.
-      propietarioPrincipalId: principalOrdinarioId || undefined,
+      propietarioId: editSelectedPropId || undefined,
+      propietarioPrincipalId: editSelectedPropId || undefined,
       // Conservado tal cual: el modelo binario no se edita desde el inmueble.
       propietarioSecundarioId: inmuebleToEdit.propietarioSecundarioId,
       cuentaBancariaCobroId: editSelectedCuentaId && editSelectedCuentaId !== 'custom' ? editSelectedCuentaId : undefined,
@@ -1036,78 +990,13 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
       return;
     }
 
-    const guardarCambios = onUpdateInmueble;
-    const transmitir = onTransmitirInmueble;
-
-    // --- EDICIÓN ORDINARIA ---------------------------------------------------
-    if (!esTransmision) {
-      void ejecutarOperacion({
-        accion: () => guardarCambios(updated),
-        mensajeExito: 'Cambios guardados correctamente.',
-        mensajeError: 'No se han podido guardar los cambios.',
-        origenesDatos: ['inmuebles'],
-      });
-      setInmuebleToEdit(null);
-      return;
-    }
-
-    // --- TRANSMISIÓN PATRIMONIAL --------------------------------------------
-    // Sin operación de transmisión disponible NO se cambia el canónico a medias:
-    // se rechaza el guardado y se explica por qué (nunca una transmisión silenciosa).
-    if (!transmitir) {
-      setErroresTitularidad([
-        'Cambiar el titular económico es una transmisión patrimonial y no puede hacerse desde esta pantalla. Vuelva a seleccionar el titular actual.',
-      ]);
-      setEditTab('fiscal');
-      return;
-    }
-
-    const nombreAdquirente = propietarios.find((p) => p.id === seleccionadoId)?.nombre || seleccionadoId;
-    const nombreTransmitente = propietarios.find((p) => p.id === canonicoActualId)?.nombre || canonicoActualId;
-
-    void (async () => {
-      const { confirmado, texto } = await confirmar({
-        titulo: 'Transmisión patrimonial',
-        mensaje: `Va a transmitir este inmueble de ${nombreTransmitente} a ${nombreAdquirente}.`,
-        detalle:
-          'Cambiar el titular económico NO es una edición ordinaria: cierra la titularidad del titular actual (que deja de tener acceso al inmueble, conservando su histórico) y abre la del adquirente con porcentaje pendiente. No se borra ningún dato.',
-        peligroso: true,
-        etiquetaConfirmar: 'Sí, transmitir',
-        entradaTexto: {
-          etiqueta: 'Motivo / detalle de la transmisión',
-          marcador: 'Ej.: Escritura de compraventa ante notario…',
-          obligatorio: true,
-          errorObligatorio: 'Indique el motivo de la transmisión para poder registrarla.',
-        },
-      });
-      if (!confirmado) return;
-
-      // 1) Datos ordinarios: no tocan la titularidad (va preservada en `updated`).
-      const guardado = await ejecutarOperacion({
-        accion: () => guardarCambios(updated),
-        mensajeExito: 'Datos del inmueble guardados.',
-        mensajeError: 'No se han podido guardar los cambios.',
-        origenesDatos: ['inmuebles'],
-        avisarExito: false,
-      });
-      if (!guardado.ok) return;
-
-      // 2) Titularidad: operación ATÓMICA de K.2-B2 (nunca un update suelto).
-      const resultado = await ejecutarOperacion({
-        accion: () =>
-          transmitir({
-            inmuebleId: inmuebleToEdit.id,
-            adquirenteId: seleccionadoId,
-            // El motivo tipificado no se infiere: se registra el detalle escrito.
-            motivo: 'OTRO',
-            detalle: texto?.trim() || undefined,
-          }),
-        mensajeExito: 'Transmisión registrada: el titular anterior pasa al histórico.',
-        mensajeError: 'No se ha podido completar la transmisión.',
-        origenesDatos: ['inmuebles', 'titularidades'],
-      });
-      if (resultado.ok && resultado.valor?.ok) setInmuebleToEdit(null);
-    })();
+    void ejecutarOperacion({
+      accion: () => onUpdateInmueble(updated),
+      mensajeExito: 'Cambios guardados correctamente.',
+      mensajeError: 'No se han podido guardar los cambios.',
+      origenesDatos: ['inmuebles'],
+    });
+    setInmuebleToEdit(null);
   };
 
   const df = selectedInmueble?.datosFiscales;
@@ -1178,20 +1067,17 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
             </button>
           </div>
 
-          <DatosPendientesInmueble inmueble={selectedInmueble} />
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-5">
             <div>
               <div className="flex items-center gap-2 mb-2 flex-wrap">
                 <span
                   className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                    estadoInmuebleEtiqueta(selectedInmueble) === 'Disponible'
+                    selectedInmueble.estado === 'disponible'
                       ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                      : estadoInmuebleEtiqueta(selectedInmueble) === 'Alquilado'
-                        ? 'bg-purple-100 text-purple-800 border border-purple-200'
-                        : 'bg-amber-100 text-amber-900 border border-amber-200'
+                      : 'bg-purple-100 text-purple-800 border border-purple-200'
                   }`}
                 >
-                  {estadoInmuebleEtiqueta(selectedInmueble)}
+                  {selectedInmueble.estado === 'disponible' ? 'Disponible' : 'Alquilado'}
                 </span>
                 <span className="font-mono text-xs font-bold px-2.5 py-0.5 bg-slate-100 text-slate-800 rounded-lg border border-slate-200 flex items-center gap-1.5 shadow-2xs">
                   <span>ID Físico: {selectedInmueble.id}</span>
@@ -1245,8 +1131,8 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
 
             <div className="flex items-center gap-2 sm:gap-3 text-left sm:text-right flex-wrap">
               <div>
-                <p className="text-2xl font-extrabold text-blue-600">{precioMensualTexto(selectedInmueble, formatEuro)}</p>
-                <p className="text-xs text-slate-500 mt-0.5">Fianza: {valorConsta(selectedInmueble.fianzaMeses) ? `${selectedInmueble.fianzaMeses} mes(es)` : 'pendiente'}</p>
+                <p className="text-2xl font-extrabold text-blue-600">{formatEuro(selectedInmueble.precio)} <span className="text-sm font-normal text-slate-500">/ mes</span></p>
+                <p className="text-xs text-slate-500 mt-0.5">Fianza: {selectedInmueble.fianzaMeses} mes(es)</p>
               </div>
 
               {/* Edit Property Button */}
@@ -1366,15 +1252,9 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
               </span>
             </div>
             {df?.tieneSegundoPropietario && df?.segundoPropietario && (
-              // H11 — dato DECLARATIVO de la ficha fiscal. No se presenta como
-              // cotitularidad patrimonial: la titularidad moderna vive en
-              // `titularidades` y se gestiona en «Titulares del inmueble».
-              <span
-                className="text-slate-600 flex items-center gap-1.5"
-                title="Segundo propietario declarado en los datos fiscales del inmueble. No acredita por sí solo una titularidad patrimonial registrada."
-              >
+              <span className="text-slate-600 flex items-center gap-1.5">
                 <Users className="w-3.5 h-3.5 text-indigo-500" />
-                Cotitular (datos fiscales): <strong className="text-slate-900">{df.segundoPropietario.nombre}</strong>
+                Cotitular: <strong className="text-slate-900">{df.segundoPropietario.nombre}</strong>
               </span>
             )}
             <button
@@ -2267,14 +2147,12 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
                   <div className="absolute top-3 left-3 flex flex-col items-start gap-1.5">
                     <span
                       className={`px-3 py-1 rounded-full text-xs font-semibold shadow-sm ${
-                        estadoInmuebleEtiqueta(inm) === 'Disponible'
+                        inm.estado === 'disponible'
                           ? 'bg-emerald-500 text-white'
-                          : estadoInmuebleEtiqueta(inm) === 'Alquilado'
-                            ? 'bg-slate-800/80 backdrop-blur-xs text-slate-200'
-                            : 'bg-amber-400/90 text-slate-900'
+                          : 'bg-slate-800/80 backdrop-blur-xs text-slate-200'
                       }`}
                     >
-                      {estadoInmuebleEtiqueta(inm)}
+                      {inm.estado === 'disponible' ? 'Disponible' : 'Alquilado'}
                     </span>
 
                     {inm.imagenIa && (
@@ -2313,7 +2191,7 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
                   </div>
 
                   <div className="absolute bottom-3 right-3 bg-slate-900/80 backdrop-blur-xs text-white px-3 py-1 rounded-xl font-bold text-sm">
-                    {valorConsta(inm.precio) ? `${formatEuro(inm.precio)} / mes` : 'Precio pendiente'}
+                    {formatEuro(inm.precio)} / mes
                   </div>
                 </div>
 
@@ -2609,9 +2487,11 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label htmlFor="campo-ciudad" className="block font-semibold text-slate-700 mb-1">Ciudad</label>
+                      <label htmlFor="campo-ciudad" className="block font-semibold text-slate-700 mb-1">Ciudad *</label>
                       <input
                         type="text"
+                        required
+                        aria-required
                         aria-invalid={Boolean(erroresEdicion.ciudad)}
                         value={editCiudad}
                         onChange={(e) => setEditCiudad(e.target.value)}
@@ -2622,13 +2502,13 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
                       <ErrorCampo id="error-ciudad" mensaje={erroresEdicion.ciudad} />
                     </div>
                     <div>
-                      <label htmlFor="campo-precio-alquiler-mes" className="block font-semibold text-slate-700 mb-1">Precio Alquiler (€/mes)</label>
+                      <label htmlFor="campo-precio-alquiler-mes" className="block font-semibold text-slate-700 mb-1">Precio Alquiler (€/mes) *</label>
                       <input
                         type="number"
-                        min="0"
-                        placeholder="Pendiente"
-                        value={editPrecio ?? ''}
-                        onChange={(e) => setEditPrecio(valorNumericoEditable(e.target.value))}
+                        required
+                        min="100"
+                        value={editPrecio}
+                        onChange={(e) => setEditPrecio(Number(e.target.value))}
                         className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-extrabold text-sm text-blue-700"
 
                         inputMode="decimal"
@@ -2654,8 +2534,8 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
                       <input
                         type="number"
                         min="1"
-                        value={editHabitaciones ?? ''}
-                        onChange={(e) => setEditHabitaciones(valorNumericoEditable(e.target.value))}
+                        value={editHabitaciones}
+                        onChange={(e) => setEditHabitaciones(Number(e.target.value))}
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm"
 
                         inputMode="decimal"
@@ -2666,8 +2546,8 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
                       <input
                         type="number"
                         min="1"
-                        value={editBanos ?? ''}
-                        onChange={(e) => setEditBanos(valorNumericoEditable(e.target.value))}
+                        value={editBanos}
+                        onChange={(e) => setEditBanos(Number(e.target.value))}
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm"
 
                         inputMode="decimal"
@@ -2678,8 +2558,8 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
                       <input
                         type="number"
                         min="10"
-                        value={editSuperficie ?? ''}
-                        onChange={(e) => setEditSuperficie(valorNumericoEditable(e.target.value))}
+                        value={editSuperficie}
+                        onChange={(e) => setEditSuperficie(Number(e.target.value))}
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm"
 
                         inputMode="decimal"
@@ -2694,8 +2574,8 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
                         type="number"
                         min="0"
                         max="6"
-                        value={editFianza ?? ''}
-                        onChange={(e) => setEditFianza(valorNumericoEditable(e.target.value))}
+                        value={editFianza}
+                        onChange={(e) => setEditFianza(Number(e.target.value))}
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm"
 
                         inputMode="decimal"
@@ -2704,12 +2584,11 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
                     <div>
                       <label htmlFor="campo-estado" className="block font-semibold text-slate-700 mb-1">Estado</label>
                       <select
-                        value={editEstado ?? ''}
-                        onChange={(e) => setEditEstado(e.target.value === '' ? undefined : (e.target.value as 'disponible' | 'alquilado'))}
+                        value={editEstado}
+                        onChange={(e) => setEditEstado(e.target.value as 'disponible' | 'alquilado')}
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold"
 
                          id="campo-estado">
-                        <option value="">Pendiente de indicar</option>
                         <option value="disponible">Disponible</option>
                         <option value="alquilado">Alquilado</option>
                       </select>
@@ -2731,10 +2610,6 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
               ) : editTab === 'fiscal' ? (
                 /* FISCAL TAB */
                 <div className="space-y-4">
-                  {/* K.2-C: las guardias de titularidad de la EDICIÓN activan esta
-                      pestaña (igual que en el alta, más abajo), así que el aviso
-                      debe poder verse aquí; si no, el rechazo es invisible. */}
-                  {erroresTitularidad.length > 0 && <ResumenErrores mensaje={erroresTitularidad.join(' ')} />}
                   {/* Property Data */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>

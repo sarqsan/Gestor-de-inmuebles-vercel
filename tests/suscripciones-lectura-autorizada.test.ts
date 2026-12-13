@@ -91,7 +91,31 @@ import {
   subscribeMandatosSepa,
   subscribeOrdenesPago,
 } from '../src/lib/tesoreriaFirestore';
-import { subscribeEnlacesRegistro } from '../src/lib/firebase';
+import {
+  scopeDeUsuario,
+  subscribeAuditLogs,
+  subscribeContratos,
+  subscribeEnlacesRegistro,
+  subscribeExpedientesRecomercializacion,
+  subscribeGastos as subscribeGastosCanonicos,
+  subscribeGastosRecurrentes,
+  subscribeIncidencias,
+  subscribeLeadsInmobiliarios,
+  subscribePolizas,
+  subscribePrestamos,
+  subscribePropietarios,
+  subscribePropuestasInmobiliaria,
+  subscribeSiniestros,
+  subscribeTareasMantenimiento,
+  subscribeTrabajosProfesionales,
+  subscribeUsuarios,
+} from '../src/lib/firebase';
+import {
+  subscribeCompromisosMorosidad,
+  subscribeExpedientesMorosidad,
+  subscribePoliticasMorosidad,
+} from '../src/lib/morosidadFirestore';
+import { subscribeActas } from '../src/lib/firebaseActas';
 import { esUsuarioMaster, MASTER_USER_ID } from '../src/lib/adminUsuarios';
 
 // ---------------------------------------------------------------------------
@@ -355,3 +379,68 @@ describe('esUsuarioMaster reutilizado como guard', () => {
     expect(sdk.onSnapshot).not.toHaveBeenCalled();
   });
 });
+
+// ===========================================================================
+// TEST 5 — Colecciones cuyo list global es SOLO master: ADMINISTRADOR no master
+// sin cartera ni propietarioId NO ejecuta onSnapshot sin filtro
+// ===========================================================================
+describe('TEST 5 — Alineación de suscripciones frente a ADMINISTRADOR no master', () => {
+  const scopeMaster = scopeDeUsuario(MASTER)!;
+  const scopeAdminNoMaster = scopeDeUsuario(ADMIN_NO_MASTER)!;
+  const scopePropietario = scopeDeUsuario(PROPIETARIO)!;
+
+  const coleccionesPorScope: Array<[string, (cb: (items: unknown[]) => void, scope: ReturnType<typeof scopeDeUsuario>) => () => void]> = [
+    ['subscribePropietarios', subscribePropietarios as never],
+    ['subscribeContratos', subscribeContratos as never],
+    ['subscribeGastos', subscribeGastosCanonicos as never],
+    ['subscribeGastosRecurrentes', subscribeGastosRecurrentes as never],
+    ['subscribePrestamos', subscribePrestamos as never],
+    ['subscribeExpedientesRecomercializacion', subscribeExpedientesRecomercializacion as never],
+    ['subscribeIncidencias', subscribeIncidencias as never],
+    ['subscribePropuestasInmobiliaria', subscribePropuestasInmobiliaria as never],
+    ['subscribeLeadsInmobiliarios', subscribeLeadsInmobiliarios as never],
+    ['subscribeTrabajosProfesionales', subscribeTrabajosProfesionales as never],
+    ['subscribeTareasMantenimiento', subscribeTareasMantenimiento as never],
+    ['subscribePolizas', subscribePolizas as never],
+    ['subscribeSiniestros', subscribeSiniestros as never],
+    ['subscribeActas', subscribeActas as never],
+  ];
+
+  for (const [nombre, suscribir] of coleccionesPorScope) {
+    it(`${nombre}: ADMINISTRADOR no master sin cartera NO abre onSnapshot global; MASTER y PROPIETARIO conservan su escucha`, () => {
+      const cbAdmin = vi.fn();
+      const unsubAdmin = suscribir(cbAdmin, scopeAdminNoMaster);
+      expect(typeof unsubAdmin).toBe('function');
+      expect(sdk.onSnapshot).not.toHaveBeenCalled();
+      expect(cbAdmin).toHaveBeenCalledWith([]);
+
+      sdk.onSnapshot.mockClear();
+      const unsubMaster = suscribir(vi.fn(), scopeMaster);
+      expect(sdk.onSnapshot).toHaveBeenCalledTimes(1);
+      unsubMaster();
+
+      sdk.onSnapshot.mockClear();
+      const unsubProp = suscribir(vi.fn(), scopePropietario);
+      expect(sdk.onSnapshot).toHaveBeenCalledTimes(1);
+      unsubProp();
+    });
+  }
+
+  it('morosidad (expedientes / compromisos / políticas), usuarios y audit_logs: ADMINISTRADOR no master NO ejecuta onSnapshot', () => {
+    const cb = vi.fn();
+    subscribeExpedientesMorosidad(cb, null, ADMIN_NO_MASTER);
+    subscribeCompromisosMorosidad(cb, null, ADMIN_NO_MASTER);
+    subscribePoliticasMorosidad(cb, ADMIN_NO_MASTER);
+    subscribeUsuarios(cb, ADMIN_NO_MASTER);
+    subscribeAuditLogs(cb, ADMIN_NO_MASTER);
+    expect(sdk.onSnapshot).not.toHaveBeenCalled();
+
+    subscribeExpedientesMorosidad(vi.fn(), null, MASTER);
+    subscribeCompromisosMorosidad(vi.fn(), null, MASTER);
+    subscribePoliticasMorosidad(vi.fn(), MASTER);
+    subscribeUsuarios(vi.fn(), MASTER);
+    subscribeAuditLogs(vi.fn(), MASTER);
+    expect(sdk.onSnapshot).toHaveBeenCalledTimes(5);
+  });
+});
+

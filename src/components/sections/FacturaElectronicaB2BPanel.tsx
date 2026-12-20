@@ -16,6 +16,8 @@ import type { EstadoFacturaB2B, FacturaElectronicaB2B, FormatoFacturaElectronica
 import {
   subscribeFacturasElectronicasB2B,
   saveFacturaElectronicaB2BFirestore,
+  scopeDeUsuario,
+  claveScope,
 } from '../../lib/firebase';
 import {
   generarConEvento,
@@ -95,10 +97,12 @@ export const FacturaElectronicaB2BPanel: React.FC<{
   const [historialDe, setHistorialDe] = useState<string | null>(null);
   const [procesando, setProcesando] = useState(false);
 
+  const scope = scopeDeUsuario(currentUser);
+  const scopeKey = claveScope(scope);
   useEffect(() => {
-    const unsub = subscribeFacturasElectronicasB2B(setTodas);
+    const unsub = subscribeFacturasElectronicasB2B(setTodas, scope);
     return () => unsub();
-  }, []);
+  }, [scopeKey]);
 
   const febs = useMemo(
     () => todas.filter((f) => f.facturaId === factura.id).sort((a, b) => b.versionGeneracion - a.versionGeneracion),

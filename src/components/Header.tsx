@@ -1,9 +1,11 @@
 import React from 'react';
 import { SectionType, UserProfile, GmailIntegracionConfig, UsuarioApp, EnlaceRegistro } from '../types';
-import { Plus, Database, User, ShieldCheck, Mail, LogOut, CheckCircle2, Shield, Home, Wrench, Link2, Copy, Check } from 'lucide-react';
+import { Plus, Database, User, ShieldCheck, Mail, LogOut, CheckCircle2, Shield, Home, Wrench, Link2, Copy, Check, Search } from 'lucide-react';
 // CAPA TRANSVERSAL §6 (Fase 1): ayuda contextual de la pantalla activa
 import { ContextualHelp } from './experiencia/ContextualHelp';
 import { AsistentePanel } from './experiencia/AsistentePanel';
+import { NotificacionesBell, NotificacionAppItem } from './notifications/NotificacionesBell';
+import type { CobroPeriodo } from '../types';
 import type { AccionHost, ExperienceContext, ProveedorIA, ResultadoConsultaERP } from '../experiencia';
 
 interface HeaderProps {
@@ -27,6 +29,10 @@ interface HeaderProps {
   onConsultarAsistente?: (accion: Extract<AccionHost, { tipo: 'CONSULTAR' }>) => Promise<ResultadoConsultaERP>;
   /** Secciones accesibles (route guard del host) para el asistente. */
   accessibleSections?: SectionType[];
+  notificaciones?: NotificacionAppItem[];
+  onConfirmarCobroBanco?: (cobro: CobroPeriodo) => Promise<void> | void;
+  /** Buscador instantáneo «¿Qué quieres hacer?» (solo PROPIETARIO). */
+  onOpenBuscador?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -47,13 +53,24 @@ export const Header: React.FC<HeaderProps> = ({
   contextoIA,
   onConsultarAsistente,
   accessibleSections,
+  notificaciones = [],
+  onConfirmarCobroBanco,
+  onOpenBuscador,
 }) => {
   const [copiedLink, setCopiedLink] = React.useState(false);
 
   const getSectionTitle = (section: SectionType) => {
     switch (section) {
       case 'dashboard':
-        return { title: 'Centro de Control Ejecutivo', subtitle: 'KPIs reales, requiere tu atención, financiero, inmuebles, operaciones y actividad — sin datos ficticios' };
+        return { title: 'Panel Principal', subtitle: 'Resumen de tus viviendas, candidatos, alertas, cobros e impuestos' };
+      case 'hub_viviendas':
+        return { title: 'Mis Viviendas', subtitle: 'Catálogo de inmuebles, titulares, suministros e inversión' };
+      case 'hub_economico':
+        return { title: 'Dinero e Impuestos', subtitle: 'Ingresos, gastos, declaración IRPF, hipotecas e informes' };
+      case 'hub_alquiler':
+        return { title: 'Alquiler e Inquilinos', subtitle: 'Contratos activos e históricos, candidatos, visitas y seguros' };
+      case 'hub_operaciones':
+        return { title: 'Mantenimiento y Seguros', subtitle: 'Incidencias, reparaciones, pólizas y actas de entrada/salida' };
       case 'inicio':
         return { title: 'Inicio y Resumen General', subtitle: 'Panel de control de candidatos e inmuebles' };
       case 'inmuebles':
@@ -63,7 +80,7 @@ export const Header: React.FC<HeaderProps> = ({
       case 'titulares':
         return { title: 'Propietarios / Titulares', subtitle: 'Crea y mantiene tus titulares: datos personales, de contacto y fiscales' };
       case 'preseleccionados':
-        return { title: 'Preseleccionados e Invitaciones', subtitle: 'Agenda de visitas a viviendas y enlaces de invitación' };
+        return { title: 'Visitas y Preselección', subtitle: 'Agenda de visitas a tus viviendas, citas y documentación' };
       case 'solicitudes':
         return { title: 'Solicitudes y Captura', subtitle: 'Enlaces públicos de inscripción para candidatos' };
       case 'candidatos':
@@ -77,17 +94,17 @@ export const Header: React.FC<HeaderProps> = ({
       case 'seguro_impago':
         return { title: 'Seguro de Impago & Aseguradoras', subtitle: 'SEAG, ARAG, Caser, Mutua de Propietarios y control de pólizas' };
       case 'analisis':
-        return { title: 'Análisis Gemini IA', subtitle: 'Evaluación automatizada de solvencia y documentación' };
+        return { title: 'Análisis IA de Candidatos', subtitle: 'Valoración de solvencia y documentación de solicitantes' };
       case 'administracion':
-        return { title: 'Administración Global & Seguridad', subtitle: 'Usuarios, roles, módulos, invitaciones y registro de auditoría' };
+        return { title: 'Administración y Seguridad', subtitle: 'Usuarios, roles, módulos, invitaciones y auditoría' };
       case 'actas':
-        return { title: 'Actas de Entrada y Salida', subtitle: 'Inventario, estados, evidencias Storage, incidencias, comparación determinista, firma OTP, PDF y trazabilidad canónica' };
+        return { title: 'Actas de Entrada y Salida', subtitle: 'Inventario, fotos de entrada y salida, firma digital e informe en PDF' };
       case 'operaciones':
-        return { title: 'Centro de Operaciones y Mantenimiento', subtitle: 'Coordinación de incidencias, mantenimiento, OOTT, reformas, garantías y seguros' };
+        return { title: 'Mantenimiento y Operaciones', subtitle: 'Coordinación de incidencias, reparaciones, reformas y seguros' };
       case 'financiacion':
-        return { title: 'Financiación Hipotecaria', subtitle: 'LTV, cuadro francés, carencia y coste financiero' };
+        return { title: 'Financiación e Hipotecas', subtitle: 'Préstamos, cuotas y calendario de amortización' };
       case 'inversion':
-        return { title: 'Inversión y Valoración', subtitle: 'Analizador COMPRA→COSTES→REFORMA→ALQUILER→RENTABILIDAD→ESCENARIOS — sin datos ficticios, todo estimado' };
+        return { title: 'Inversión y Valoración', subtitle: 'Calcula costes de compra, reforma, alquiler esperado y rentabilidad estimada' };
       case 'configuracion':
         return { title: 'Configuración del Sistema', subtitle: 'Preferencias, aseguradoras y conexión Google Workspace' };
       case 'datos':
@@ -136,6 +153,22 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       <div className="flex items-center gap-3">
+        {/* Buscador instantáneo «¿Qué quieres hacer?» */}
+        {onOpenBuscador && (
+          <button
+            type="button"
+            onClick={onOpenBuscador}
+            className="flex items-center gap-2 px-3 py-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 hover:border-blue-300 text-slate-600 rounded-xl text-xs font-medium transition-colors cursor-pointer"
+            title="Buscar cualquier acción (Ctrl+K)"
+          >
+            <Search className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+            <span className="hidden lg:inline">¿Qué quieres hacer?</span>
+            <kbd className="hidden xl:inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded bg-white border border-slate-200 text-slate-400">
+              Ctrl+K
+            </kbd>
+          </button>
+        )}
+
         {/* Quick Link to Share Active Registration Link */}
         {activeRegistrationLink && (
           <button
@@ -164,6 +197,14 @@ export const Header: React.FC<HeaderProps> = ({
             <span>Conectar Gmail</span>
           </button>
         ) : null}
+
+        {/* Campanita de notificaciones (incidencias, pagos pendientes de corroborar, vencimientos) */}
+        <NotificacionesBell
+          items={notificaciones}
+          onSelectSection={onSelectSection}
+          onConfirmarCobroBanco={onConfirmarCobroBanco}
+          tema="claro"
+        />
 
         {/* Primary Action Button (Admin or Owner only) */}
         {currentUser?.tipoPerfil !== 'PROFESIONAL' && (

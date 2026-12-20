@@ -137,10 +137,10 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 
 describe('gastosEngine · catálogo de categorías', () => {
-  it('12 categorías sin duplicados: 9 de explotación y 3 de financiación', () => {
-    expect(CATEGORIAS_GASTO).toHaveLength(12);
-    expect(new Set(CATEGORIAS_GASTO.map((c) => c.value)).size).toBe(12);
-    expect(CATEGORIAS_GASTO.filter((c) => c.tipo === 'EXPLOTACION')).toHaveLength(9);
+  it('13 categorías sin duplicados: 10 de explotación y 3 de financiación', () => {
+    expect(CATEGORIAS_GASTO).toHaveLength(13);
+    expect(new Set(CATEGORIAS_GASTO.map((c) => c.value)).size).toBe(13);
+    expect(CATEGORIAS_GASTO.filter((c) => c.tipo === 'EXPLOTACION')).toHaveLength(10);
     expect(CATEGORIAS_GASTO.filter((c) => c.tipo === 'FINANCIACION').map((c) => c.value)).toEqual([
       'CUOTA_HIPOTECARIA',
       'INTERESES_PRESTAMO',

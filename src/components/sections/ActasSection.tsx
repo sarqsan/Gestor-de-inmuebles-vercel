@@ -1,5 +1,6 @@
 import { inmueblesOperativos } from '../../utils/bajaPatrimonialInmueble';
 import React, { useState, useMemo, useEffect } from 'react';
+import { EtiquetaSimulacion } from '../common/EtiquetaSimulacion';
 import { Acta, TipoActa, EstadoActa, ParticipanteActa, ElementoActaInventario, LecturaContador, EvidenciaActa, IncidenciaActa, OtpActa } from '../../types/actas';
 import { Inmueble, ContratoFormalizacion, UsuarioApp } from '../../types';
 import { FileText, Plus, Search, Filter, Eye, Edit, CheckCircle, Clock, AlertTriangle, FileCheck, Download, Camera, Zap, Droplets, Flame, UserCheck, Shield, History, BarChart3 } from 'lucide-react';
@@ -465,8 +466,11 @@ export const ActasSection: React.FC<ActasSectionProps> = ({ inmuebles, contratos
             <FileCheck className="w-5 h-5" />
           </div>
           <div className="flex-1">
-            <h2 className="text-xl font-bold">Actas de Entrada y Salida</h2>
-            <p className="text-xs text-slate-500">Circuito VIVIENDA/CONTRATO → ENTRADA → INVENTARIO/ESTADO/EVIDENCIAS → FIRMA → ESTANCIA → SALIDA → COMPARACIÓN → INCIDENCIAS → FIRMA → TRAZABILIDAD. Persistencia Firestore, Storage (no base64), auditoría canónica, OTP, PDF real.</p>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-xl font-bold">Actas de Entrada y Salida</h2>
+              <EtiquetaSimulacion id="entregaOtp" compacto />
+            </div>
+            <p className="text-xs text-slate-500">Circuito VIVIENDA/CONTRATO → ENTRADA → INVENTARIO/ESTADO/EVIDENCIAS → FIRMA → ESTANCIA → SALIDA → COMPARACIÓN → INCIDENCIAS → FIRMA → TRAZABILIDAD. Entrega externa OTP pendiente de proveedor en servidor.</p>
           </div>
           <div className="flex gap-2">
             <button onClick={()=>{setTipoCrear('ENTRADA'); setShowCrearModal(true); resetForm();}} className="px-4 py-2 bg-violet-600 text-white rounded-xl text-xs font-bold flex items-center gap-1"><Plus className="w-4 h-4" />Acta Entrada</button>
@@ -576,7 +580,7 @@ export const ActasSection: React.FC<ActasSectionProps> = ({ inmuebles, contratos
                   <div>Contadores: {selectedActa.resumenDiferencias.contadores.map(c=>`${c.tipo} ${c.diferenciaTexto||''}`).join(' | ')}</div>
                   <div>Incidencias nuevas: {selectedActa.resumenDiferencias.incidencias.nuevasEnSalida.length} | Existentes: {selectedActa.resumenDiferencias.incidencias.existentesDesdeEntrada.length}</div>
                 </div>
-              ) : <div className="text-slate-500">Solo para actas SALIDA con entrada vinculada. Comparación determinista auditable, sin IA.</div>}
+              ) : <div className="text-slate-500">Disponible solo para actas de salida con un acta de entrada vinculada.</div>}
             </div>
           </div>
 
@@ -653,7 +657,7 @@ export const ActasSection: React.FC<ActasSectionProps> = ({ inmuebles, contratos
 
           <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800">
             <p className="font-bold">Reglas de seguridad y auditoría</p>
-            <p>Acta vinculada versión concreta. Firmada no modificable silenciosamente → nueva versión. OTP generación/caducidad/intentos limitados/no texto plano/invalidación/trazabilidad/protección reutilización. Transporte externo PENDIENTE (adaptador preparado). PDF representa exactamente datos persistidos. Comparación determinista sin IA. Evidencias en Storage, referencia Firestore, sin base64. Auditoría canónica registrarAuditoriaFirestore, no segundo sistema.</p>
+            <p>Las actas firmadas quedan protegidas y no se modifican directamente: cualquier cambio posterior crea una nueva versión. Las firmas digitales con código de un solo uso y las fotografías adjuntas quedan registradas junto al documento PDF generado.</p>
           </div>
         </div>
       )}

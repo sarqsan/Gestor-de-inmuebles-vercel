@@ -88,6 +88,7 @@ import {
   PieChart,
   ClipboardList,
   Key,
+  Plus,
 } from 'lucide-react';
 import { mensajeDeErrorUsuario } from '../../feedback/mensajes';
 
@@ -100,11 +101,38 @@ interface DashboardEjecutivoProps {
   propietarios?: Propietario[];
   currentUser?: UsuarioApp | null;
   onSelectSection: (section: SectionType) => void;
+  onOpenNuevoMovimiento?: () => void;
   loadingMain?: boolean;
   cobrosPendientesCount?: number;
 }
 
-type PeriodoFiltro = 'MES_ACTUAL' | 'ULT_3M' | 'ULT_6M' | 'ANO_ACTUAL' | 'ULT_12M';
+type PeriodoFiltro = 'MES_ACTUAL' | 'ULT_3M' | 'ULT_6M' | 'ANO_ACTUAL' | 'ULT_12M' | 'TODOS';
+
+function construirClavesMesesVentana(periodo: PeriodoFiltro, ref: Date): Set<string> | null {
+  if (periodo === 'TODOS' || periodo === 'ANO_ACTUAL') return null;
+  const numMeses =
+    periodo === 'MES_ACTUAL'
+      ? 1
+      : periodo === 'ULT_3M'
+      ? 3
+      : periodo === 'ULT_6M'
+      ? 6
+      : 12;
+  const claves = new Set<string>();
+  for (let i = numMeses - 1; i >= 0; i--) {
+    const d = new Date(ref.getFullYear(), ref.getMonth() - i, 1);
+    claves.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+  }
+  return claves;
+}
+
+function anioDeGastoDashboard(g: Gasto): number | null {
+  if (typeof g.ejercicioFiscal === 'number' && Number.isFinite(g.ejercicioFiscal)) return g.ejercicioFiscal;
+  const ref = g.periodoMesAnio || g.fechaDevengo || g.fechaPago;
+  if (!ref) return null;
+  const y = Number(ref.slice(0, 4));
+  return Number.isFinite(y) && y > 1900 ? y : null;
+}
 
 const MESES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
 
@@ -140,6 +168,7 @@ export const DashboardEjecutivoSection: React.FC<DashboardEjecutivoProps> = ({
   propietarios = [],
   currentUser,
   onSelectSection,
+  onOpenNuevoMovimiento,
   loadingMain = false,
 }) => {
   const inmuebles = React.useMemo(() => inmueblesOperativos(carteraCompleta), [carteraCompleta]);
@@ -246,9 +275,39 @@ export const DashboardEjecutivoSection: React.FC<DashboardEjecutivoProps> = ({
   }, [claveDelScope, allowedInmuebleIds]);
 
   // ===================== CÁLCULOS DERIVADOS REALES =====================
-  const resumenCobros = useMemo(() => calcularResumenCobros(cobros), [cobros]);
+  const { cobrosEnPeriodo, gastosEnPeriodo } = useMemo(() => {
+    if (periodoFiltro === 'TODOS') {
+      return { cobrosEnPeriodo: cobros, gastosEnPeriodo: gastos };
+    }
+    if (periodoFiltro === 'ANO_ACTUAL') {
+      const anioActual = fechaAhora.getFullYear();
+      const anioPrefix = `${anioActual}-`;
+      return {
+        cobrosEnPeriodo: cobros.filter((c) => {
+          if (typeof c.anio === 'number' && Number.isFinite(c.anio)) return c.anio === anioActual;
+          return Boolean(c.periodoMesAnio?.startsWith(anioPrefix) || c.fechaPago?.startsWith(anioPrefix));
+        }),
+        gastosEnPeriodo: gastos.filter((g) => anioDeGastoDashboard(g) === anioActual),
+      };
+    }
+    const ventana = construirClavesMesesVentana(periodoFiltro, fechaAhora);
+    return {
+      cobrosEnPeriodo: cobros.filter((c) => {
+        const ym =
+          c.periodoMesAnio ||
+          (c.anio && c.mes ? `${c.anio}-${String(c.mes).padStart(2, '0')}` : c.fechaPago?.slice(0, 7));
+        return Boolean(ym && ventana?.has(ym));
+      }),
+      gastosEnPeriodo: gastos.filter((g) => {
+        const ym = g.periodoMesAnio || g.fechaDevengo?.slice(0, 7) || g.fechaPago?.slice(0, 7);
+        return Boolean(ym && ventana?.has(ym));
+      }),
+    };
+  }, [cobros, gastos, periodoFiltro, fechaAhora]);
+
+  const resumenCobros = useMemo(() => calcularResumenCobros(cobrosEnPeriodo), [cobrosEnPeriodo]);
   const avisosCobros = useMemo(() => calcularAvisosCobros(cobros, new Date()), [cobros]);
-  const resumenGastosMemo = useMemo(() => resumenGastos(gastos), [gastos]);
+  const resumenGastosMemo = useMemo(() => resumenGastos(gastosEnPeriodo), [gastosEnPeriodo]);
 
   const inmueblesStats = useMemo(() => {
     const total = inmuebles.length;
@@ -329,34 +388,41 @@ export const DashboardEjecutivoSection: React.FC<DashboardEjecutivoProps> = ({
     return candidatos.filter((c) => c.estado === 'nuevo' || c.estado === 'pendiente_doc');
   }, [candidatos]);
 
-  // Evolución mensual ingresos vs gastos últimos 6-12 meses (solo si hay datos)
+  // Evolución mensual ingresos vs gastos (solo si datos suficientes)
   const evolucionMensual = useMemo(() => {
-    const now = new Date();
+    const now = fechaAhora;
     const meses: Array<{ key: string; label: string; ingresos: number; gastos: number }> = [];
-    let numMeses = 6;
-    if (periodoFiltro === 'ULT_3M') numMeses = 3;
-    if (periodoFiltro === 'ULT_6M') numMeses = 6;
-    if (periodoFiltro === 'ULT_12M' || periodoFiltro === 'ANO_ACTUAL') numMeses = 12;
-    if (periodoFiltro === 'MES_ACTUAL') numMeses = 1;
+    if (periodoFiltro === 'ANO_ACTUAL') {
+      const anio = now.getFullYear();
+      for (let mIdx = 0; mIdx < 12; mIdx++) {
+        const key = `${anio}-${String(mIdx + 1).padStart(2, '0')}`;
+        meses.push({ key, label: MESES[mIdx], ingresos: 0, gastos: 0 });
+      }
+    } else {
+      let numMeses = 6;
+      if (periodoFiltro === 'ULT_3M') numMeses = 3;
+      if (periodoFiltro === 'ULT_6M') numMeses = 6;
+      if (periodoFiltro === 'ULT_12M' || periodoFiltro === 'TODOS') numMeses = 12;
+      if (periodoFiltro === 'MES_ACTUAL') numMeses = 1;
 
-    for (let i = numMeses - 1; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-      const label = periodoFiltro === 'MES_ACTUAL' ? `${MESES[d.getMonth()]} ${d.getFullYear()}` : MESES[d.getMonth()];
-      meses.push({ key, label, ingresos: 0, gastos: 0 });
+      for (let i = numMeses - 1; i >= 0; i--) {
+        const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        const label = periodoFiltro === 'MES_ACTUAL' ? `${MESES[d.getMonth()]} ${d.getFullYear()}` : MESES[d.getMonth()];
+        meses.push({ key, label, ingresos: 0, gastos: 0 });
+      }
     }
-    // Ingresos cobrados por fechaPago o fechaVencimiento si cobrado
-    cobros.forEach((c) => {
-      if ((c.estado === 'RECIBIDO' || c.estado === 'VERIFICADO' || (c as any).estado === 'PAGADO') && c.fechaPago) {
-        const k = c.fechaPago.slice(0, 7);
+    // Ingresos cobrados por fechaPago o periodoMesAnio si cobrado
+    cobrosEnPeriodo.forEach((c) => {
+      const esCobrado = c.estado === 'RECIBIDO' || c.estado === 'VERIFICADO' || (c as any).estado === 'PAGADO';
+      if (!esCobrado) return;
+      const k = c.fechaPago ? c.fechaPago.slice(0, 7) : c.periodoMesAnio;
+      if (k) {
         const m = meses.find((x) => x.key === k);
         if (m) m.ingresos += c.importeRecibido || c.importePrevisto || 0;
-      } else if ((c.estado === 'RECIBIDO' || c.estado === 'VERIFICADO') && c.periodoMesAnio) {
-        const m = meses.find((x) => x.key === c.periodoMesAnio);
-        if (m) m.ingresos += c.importeRecibido || 0;
       }
     });
-    gastos.forEach((g) => {
+    gastosEnPeriodo.forEach((g) => {
       if (g.estado === 'PAGADO' && g.periodoMesAnio) {
         const m = meses.find((x) => x.key === g.periodoMesAnio);
         if (m) m.gastos += g.importe || 0;
@@ -367,7 +433,7 @@ export const DashboardEjecutivoSection: React.FC<DashboardEjecutivoProps> = ({
       }
     });
     return meses;
-  }, [cobros, gastos, periodoFiltro]);
+  }, [cobrosEnPeriodo, gastosEnPeriodo, periodoFiltro, fechaAhora]);
 
   const maxEvolucion = useMemo(() => {
     return Math.max(1, ...evolucionMensual.map((m) => Math.max(m.ingresos, m.gastos)));
@@ -563,8 +629,8 @@ export const DashboardEjecutivoSection: React.FC<DashboardEjecutivoProps> = ({
               </div>
               <h1 className="text-2xl sm:text-3xl font-black tracking-tight leading-tight">Panel Ejecutivo del ERP Inmobiliario</h1>
               <p className="text-sm text-slate-300 mt-2 max-w-3xl leading-relaxed">
-                Visión consolidada de patrimonio, ocupación, tesorería, cobros, gastos, incidencias y operaciones — todo conectado a fuentes reales existentes sin datos ficticios.
-                {currentUser ? ` Sesión: ${currentUser.nombre} (${currentUser.email})` : ''} · Propietarios: {propietarios.length || '—'} · Cartera scoped: {inmuebles.length} inmuebles
+                Visión consolidada de patrimonio, ocupación, tesorería, cobros, gastos, incidencias y operaciones a partir de tus datos reales.
+                {currentUser ? ` Sesión: ${currentUser.nombre} (${currentUser.email})` : ''} · Propietarios: {propietarios.length || '—'} · Viviendas en cartera: {inmuebles.length}
               </p>
             </div>
             <div className="flex flex-col gap-2 shrink-0">
@@ -581,9 +647,17 @@ export const DashboardEjecutivoSection: React.FC<DashboardEjecutivoProps> = ({
                   <option value="ULT_6M">Últimos 6 meses</option>
                   <option value="ANO_ACTUAL">Año actual</option>
                   <option value="ULT_12M">Últimos 12 meses</option>
+                  <option value="TODOS">Todos los años</option>
                 </select>
               </div>
               <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => (onOpenNuevoMovimiento ? onOpenNuevoMovimiento() : onSelectSection('cobros'))}
+                  className="px-3.5 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl text-xs font-extrabold flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" /> Añadir gasto o ingreso
+                </button>
                 <button onClick={() => onSelectSection('cobros')} className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors">
                   <Receipt className="w-3.5 h-3.5" /> Cobros
                 </button>
@@ -874,7 +948,7 @@ export const DashboardEjecutivoSection: React.FC<DashboardEjecutivoProps> = ({
                   <div className="p-3 rounded-xl bg-rose-50 border border-rose-100">
                     <p className="text-[11px] font-bold uppercase text-rose-800">Gastos pagados</p>
                     <p className="text-lg font-black text-rose-900 mt-1">{formatEuro(tesoreria.gastosPagados)}</p>
-                    <p className="text-[11px] text-rose-700 mt-0.5">{gastos.filter((g) => g.estado === 'PAGADO').length} apuntes pagados</p>
+                    <p className="text-[11px] text-rose-700 mt-0.5">{gastosEnPeriodo.filter((g) => g.estado === 'PAGADO').length} apuntes pagados</p>
                   </div>
                   <div className={`p-3 rounded-xl border ${tesoreria.saldo >= 0 ? 'bg-emerald-50 border-emerald-100' : 'bg-amber-50 border-amber-100'}`}>
                     <p className={`text-[11px] font-bold uppercase ${tesoreria.saldo >= 0 ? 'text-emerald-800' : 'text-amber-800'}`}>Tesorería neta (derivada)</p>
@@ -889,7 +963,7 @@ export const DashboardEjecutivoSection: React.FC<DashboardEjecutivoProps> = ({
                     <h3 className="text-sm font-bold text-slate-800 flex items-center gap-1.5">
                       <BarChart3 className="w-4 h-4 text-slate-600" /> Evolución {periodoFiltro.replace('_', ' ').toLowerCase()}
                     </h3>
-                    <span className="text-[11px] text-slate-500">Gráfico solo si datos suficientes — sin datos ficticios</span>
+                    <span className="text-[11px] text-slate-500">Se muestra cuando hay movimientos en el periodo</span>
                   </div>
                   {evolucionMensual.every((m) => m.ingresos === 0 && m.gastos === 0) ? (
                     <div className="p-4 text-center border border-dashed rounded-xl text-xs text-slate-500">Sin movimientos en el periodo seleccionado.</div>

@@ -62,6 +62,14 @@ export const CATEGORIAS_GASTO: CategoriaGastoDef[] = [
     aCargoDePorDefecto: 'arrendador',
   },
   {
+    value: 'IMPUESTOS_TASAS',
+    label: 'Basuras / Impuestos y tasas',
+    tipo: 'EXPLOTACION',
+    descripcion: 'Tasa de basuras, vados y otros tributos municipales.',
+    deduciblePorDefecto: true,
+    aCargoDePorDefecto: 'arrendador',
+  },
+  {
     value: 'SEGURO_HOGAR',
     label: 'Seguro de hogar',
     tipo: 'EXPLOTACION',

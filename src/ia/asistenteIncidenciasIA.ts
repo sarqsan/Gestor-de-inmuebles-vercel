@@ -1032,7 +1032,7 @@ export function fusionarPropuestaProveedorIA(
 // Prompt del proveedor (sólo contexto autorizado y saneado)
 // ---------------------------------------------------------------------------
 
-export const MODELO_ASISTENTE_INCIDENCIAS_IA = 'gemini-3.8-flash';
+export const MODELO_ASISTENTE_INCIDENCIAS_IA = 'gemini-4-hydrogen';
 
 /**
  * Construye el prompt con SOLO datos autorizados (contrato saneado, relato del

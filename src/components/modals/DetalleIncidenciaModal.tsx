@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { cabecerasIA } from '../../lib/clienteIA';
 import {
   Incidencia,
   PolizaSeguro,
@@ -255,7 +256,7 @@ export const DetalleIncidenciaModal: React.FC<DetalleIncidenciaModalProps> = ({
     try {
       const resp = await fetch('/api/analizar-incidencia-ia', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await cabecerasIA(),
         body: JSON.stringify({
           incidencia,
           polizas,

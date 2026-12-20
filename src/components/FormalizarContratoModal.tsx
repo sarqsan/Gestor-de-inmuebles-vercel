@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { cabecerasIA } from '../lib/clienteIA';
 import {
   Candidato,
   Inmueble,
@@ -17,6 +18,7 @@ import {
   imprimirContratoPDF,
   getFormalizacionEstadoInfo,
 } from '../utils/contratoEngine';
+import { reajustarFechasYCuotasContrato } from '../utils/contratoFechasEngine';
 import { formatEuro } from '../utils/formatters';
 import {
   X,
@@ -146,10 +148,13 @@ export const FormalizarContratoModal: React.FC<FormalizarContratoModalProps> = (
     try {
       const res = await fetch('/api/redactar-clausula', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await cabecerasIA(),
         body: JSON.stringify({
           prompt: iaPrompt.trim(),
-          tipoInmueble: 'Vivienda habitual',
+          tipoInmueble:
+            contrato.modalidadAlquiler === 'habitaciones' || contrato.modalidadContractual === 'HABITACION'
+              ? 'Alquiler de habitación en vivienda compartida'
+              : 'Vivienda habitual completa',
           renta: contrato.rentaMensual,
         }),
       });
@@ -251,8 +256,28 @@ export const FormalizarContratoModal: React.FC<FormalizarContratoModalProps> = (
     }));
   };
 
+  const aplicarReajusteSiCambioFechas = (objetivo: ContratoFormalizacion): ContratoFormalizacion => {
+    if (!existingContrato) return objetivo;
+    const inicioPrev = existingContrato.fechaInicioContrato || '';
+    const finPrev = existingContrato.fechaFinContrato || '';
+    const inicioNuevo = objetivo.fechaInicioContrato || '';
+    const finNuevo = objetivo.fechaFinContrato || '';
+    if (inicioPrev === inicioNuevo && finPrev === finNuevo) {
+      return objetivo;
+    }
+    try {
+      return reajustarFechasYCuotasContrato(objetivo, {
+        fechaInicioContrato: inicioNuevo,
+        fechaFinContrato: finNuevo,
+        darPorAbonadosMesesVencidos: true,
+      }).contratoActualizado;
+    } catch {
+      return objetivo;
+    }
+  };
+
   const handleCambiarEstado = async (nuevoEstado: EstadoFormalizacion) => {
-    const updated: ContratoFormalizacion = {
+    const baseUpdated: ContratoFormalizacion = {
       ...contrato,
       estado: nuevoEstado,
       fechaActualizacion: new Date().toISOString(),
@@ -267,6 +292,7 @@ export const FormalizarContratoModal: React.FC<FormalizarContratoModalProps> = (
         },
       ],
     };
+    const updated = aplicarReajusteSiCambioFechas(baseUpdated);
     setContrato(updated);
     setIsSaving(true);
     await onSaveContrato(updated, nuevoEstado === 'FORMALIZADO_ACTIVO' || marcarAlquiladoCheckbox);
@@ -274,8 +300,9 @@ export const FormalizarContratoModal: React.FC<FormalizarContratoModalProps> = (
   };
 
   const handleSave = async () => {
+    const updated = aplicarReajusteSiCambioFechas(contrato);
     setIsSaving(true);
-    await onSaveContrato(contrato, marcarAlquiladoCheckbox);
+    await onSaveContrato(updated, marcarAlquiladoCheckbox);
     setIsSaving(false);
     onClose();
   };
@@ -733,8 +760,40 @@ export const FormalizarContratoModal: React.FC<FormalizarContratoModalProps> = (
               <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-2xs space-y-4">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-2">
                   <Euro className="w-4 h-4 text-emerald-600" />
-                  2. Condiciones Económicas, Fianza y Vigencia
+                  2. Modalidad, Condiciones Económicas, Fianza y Vigencia
                 </h3>
+
+                {/* Modalidad de alquiler: Vivienda completa vs Habitaciones */}
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                  <label htmlFor="campo-modalidad-alquiler-contrato" className="text-xs font-semibold text-slate-700 block">
+                    Modalidad de alquiler
+                  </label>
+                  <select
+                    id="campo-modalidad-alquiler-contrato"
+                    value={contrato.modalidadAlquiler === 'habitaciones' || contrato.modalidadContractual === 'HABITACION' ? 'habitaciones' : 'completo'}
+                    onChange={(e) => {
+                      const esHab = e.target.value === 'habitaciones';
+                      setContrato((prev) => ({
+                        ...prev,
+                        modalidadAlquiler: esHab ? 'habitaciones' : 'completo',
+                        modalidadContractual: esHab ? 'HABITACION' : 'VIVIENDA_HABITUAL',
+                        fechaActualizacion: new Date().toISOString(),
+                      }));
+                    }}
+                    className="w-full sm:w-96 text-xs font-bold px-3 py-2 bg-white border border-slate-300 rounded-xl"
+                  >
+                    <option value="completo">Vivienda completa (vivienda habitual)</option>
+                    <option value="habitaciones">Por habitaciones</option>
+                  </select>
+                  {(contrato.modalidadAlquiler === 'habitaciones' || contrato.modalidadContractual === 'HABITACION') && (
+                    <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 flex items-start gap-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                      <span>
+                        En alquiler por habitaciones <strong>no se aplican reducciones por vivienda habitual en el IRPF</strong> (0% en casilla 0128). El borrador legal se adapta automáticamente a arrendamiento de habitación.
+                      </span>
+                    </p>
+                  )}
+                </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
@@ -789,7 +848,7 @@ export const FormalizarContratoModal: React.FC<FormalizarContratoModalProps> = (
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
                   <div>
                     <label htmlFor="campo-fecha-de-inicio-de-contrato" className="text-xs font-semibold text-slate-700">Fecha de Inicio de Contrato</label>
                     <input
@@ -797,8 +856,18 @@ export const FormalizarContratoModal: React.FC<FormalizarContratoModalProps> = (
                       value={contrato.fechaInicioContrato}
                       onChange={(e) => handleUpdateField('fechaInicioContrato', e.target.value)}
                       className="w-full text-xs font-bold px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl mt-1"
-
-                       id="campo-fecha-de-inicio-de-contrato"/>
+                      id="campo-fecha-de-inicio-de-contrato"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="campo-fecha-de-fin-de-contrato" className="text-xs font-semibold text-slate-700">Fecha de Fin (opcional si en vigor)</label>
+                    <input
+                      type="date"
+                      value={contrato.fechaFinContrato || ''}
+                      onChange={(e) => handleUpdateField('fechaFinContrato', e.target.value || undefined)}
+                      className="w-full text-xs font-bold px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl mt-1"
+                      id="campo-fecha-de-fin-de-contrato"
+                    />
                   </div>
                   <div>
                     <label htmlFor="campo-referencia-catastral" className="text-xs font-semibold text-slate-700">Referencia Catastral</label>
@@ -808,8 +877,8 @@ export const FormalizarContratoModal: React.FC<FormalizarContratoModalProps> = (
                       onChange={(e) => handleUpdateField('inmuebleReferenciaCatastral', e.target.value)}
                       placeholder="Ej. 9876543VK4797S0001TR"
                       className="w-full text-xs font-mono px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl mt-1"
-
-                       id="campo-referencia-catastral"/>
+                      id="campo-referencia-catastral"
+                    />
                   </div>
                 </div>
               </div>

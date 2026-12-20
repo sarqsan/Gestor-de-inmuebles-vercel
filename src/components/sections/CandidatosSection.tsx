@@ -1,6 +1,21 @@
-import React, { useState } from 'react';
-import { Candidato, CandidateStatus, Inmueble } from '../../types';
+import React, { useMemo, useState } from 'react';
+import {
+  Candidato,
+  CandidateStatus,
+  ContratoFormalizacion,
+  Inmueble,
+  InvitacionVisita,
+  SolicitudAlquiler,
+  SolicitudDocumentacion,
+  SolicitudSeguroImpago,
+} from '../../types';
 import { ConfirmDeleteModal } from '../ConfirmDeleteModal';
+import { RetencionCandidatosPanel } from '../privacidad/RetencionCandidatosPanel';
+import {
+  DIAS_RETENCION_CANDIDATOS_DEFECTO,
+  clasificarCandidatosParaLimpieza,
+  type RelacionesCandidato,
+} from '../../privacidad/retencionRGPD';
 import { calcularValuracionCandidato } from '../../utils/solvenciaEngine';
 import { openCandidatoQuestionnairePDF } from '../../utils/candidatoQuestionnaire';
 import {
@@ -31,27 +46,47 @@ import { propsInteraccion } from '../../accesibilidad/interaccion';
 interface CandidatosSectionProps {
   candidatos: Candidato[];
   inmuebles: Inmueble[];
+  contratos?: ContratoFormalizacion[];
+  solicitudes?: SolicitudAlquiler[];
+  solicitudesDoc?: SolicitudDocumentacion[];
+  invitaciones?: InvitacionVisita[];
+  solicitudesSeguro?: SolicitudSeguroImpago[];
   onSelectCandidate: (candidato: Candidato) => void;
   onUpdateStatus: (candidateId: string, newStatus: CandidateStatus) => void;
   onGenerarInforme?: (candidato: Candidato) => void;
   onDeleteCandidate?: (candidateId: string) => void;
+  onPurgarCandidato?: (candidateId: string, relaciones: RelacionesCandidato) => Promise<void> | void;
   onOpenAddCandidateModal?: () => void;
 }
 
 export const CandidatosSection: React.FC<CandidatosSectionProps> = ({
   candidatos,
   inmuebles,
+  contratos = [],
+  solicitudes = [],
+  solicitudesDoc = [],
+  invitaciones = [],
+  solicitudesSeguro = [],
   onSelectCandidate,
   onUpdateStatus,
   onGenerarInforme,
   onDeleteCandidate,
+  onPurgarCandidato,
   onOpenAddCandidateModal,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [candidateToDelete, setCandidateToDelete] = useState<Candidato | null>(null);
+  const [mostrarLimpiezaRGPD, setMostrarLimpiezaRGPD] = useState(false);
   const [selectedStatus, setSelectedStatus] = useState<string>('todos');
   const [selectedInmuebleId, setSelectedInmuebleId] = useState<string>('todos');
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
+
+  const vencidosRGPD = useMemo(
+    () =>
+      clasificarCandidatosParaLimpieza(candidatos, contratos, DIAS_RETENCION_CANDIDATOS_DEFECTO)
+        .vencidos.length,
+    [candidatos, contratos]
+  );
 
   // Filter candidates
   const filteredCandidatos = candidatos.filter((cand) => {
@@ -69,6 +104,44 @@ export const CandidatosSection: React.FC<CandidatosSectionProps> = ({
 
   return (
     <div className="space-y-6">
+      {onPurgarCandidato && (vencidosRGPD > 0 || mostrarLimpiezaRGPD) && (
+        <div className="space-y-3">
+          <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-amber-950">
+            <div className="flex items-start gap-2.5">
+              <ShieldCheck className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold">
+                  {vencidosRGPD > 0
+                    ? `${vencidosRGPD} ${vencidosRGPD === 1 ? 'candidato no seleccionado supera' : 'candidatos no seleccionados superan'} los ${DIAS_RETENCION_CANDIDATOS_DEFECTO} días`
+                    : 'Panel de conservación y limpieza de candidatos'}
+                </p>
+                <p className="text-[11px] text-amber-800 mt-0.5">
+                  Puedes revisar y eliminar expedientes antiguos sin contrato para cumplir con la protección de datos.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMostrarLimpiezaRGPD((v) => !v)}
+              className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl font-bold shrink-0 cursor-pointer transition-colors"
+            >
+              {mostrarLimpiezaRGPD ? 'Ocultar limpieza' : 'Revisar y limpiar'}
+            </button>
+          </div>
+          {mostrarLimpiezaRGPD && (
+            <RetencionCandidatosPanel
+              candidatos={candidatos}
+              contratos={contratos}
+              solicitudes={solicitudes}
+              solicitudesDoc={solicitudesDoc}
+              invitaciones={invitaciones}
+              solicitudesSeguro={solicitudesSeguro}
+              onPurgarCandidato={onPurgarCandidato}
+            />
+          )}
+        </div>
+      )}
+
       {/* Search & Filter Header */}
       <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/80 shadow-2xs space-y-4">
         <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">

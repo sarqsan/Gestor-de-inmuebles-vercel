@@ -15,13 +15,18 @@
 import React, { useState } from 'react';
 import { AlertTriangle, ChevronDown, ClipboardList, Loader2, ShieldCheck, Sparkles } from 'lucide-react';
 import type { DiagnosticoIncidenciaIA, RespuestaAclaratoriaIA } from '../../ia/asistenteIncidenciasIA';
-import { analizarIncidenciaInquilino } from '../../lib/clienteAsistenteIncidencias';
+import {
+  analizarIncidenciaInquilino,
+  type ContextoContractualMinimoIA,
+} from '../../lib/clienteAsistenteIncidencias';
 
 interface Props {
   contratoId: string;
   incidenciaId?: string;
   descripcionInicial?: string;
   categoriaInicial?: string;
+  contratoContexto?: ContextoContractualMinimoIA;
+  fotografias?: number;
   /** Solicitud de derivación (la gestiona la capa de seguimiento; aquí no ejecuta nada por sí sola). */
   onSolicitarDerivacion?: (destinos: string[]) => Promise<void> | void;
 }
@@ -47,6 +52,8 @@ export const AsistenteIncidenciaAsistida: React.FC<Props> = ({
   incidenciaId,
   descripcionInicial,
   categoriaInicial,
+  contratoContexto,
+  fotografias,
   onSolicitarDerivacion,
 }) => {
   const [estado, setEstado] = useState<Estado>('CERRADO');
@@ -68,6 +75,8 @@ export const AsistenteIncidenciaAsistida: React.FC<Props> = ({
       ...(descripcion.trim() ? { descripcion: descripcion.trim() } : {}),
       ...(categoriaInicial ? { categoria: categoriaInicial } : {}),
       ...(respuestasEnviadas.length > 0 ? { respuestas: respuestasEnviadas } : {}),
+      ...(contratoContexto ? { contratoContexto } : {}),
+      ...(typeof fotografias === 'number' ? { fotografias } : {}),
     });
     if (resultado.estado === 'ERROR') {
       setError(resultado.error);
@@ -170,8 +179,12 @@ export const AsistenteIncidenciaAsistida: React.FC<Props> = ({
             <span className="text-[11px] font-bold px-2 py-1 rounded-full bg-white border border-slate-200 text-slate-600">
               Incertidumbre {diagnostico.incertidumbre.nivel.toLowerCase()}
             </span>
-            <span className="text-[11px] px-2 py-1 rounded-full bg-white border border-slate-200 text-slate-500">
-              {origen === 'PROVEEDOR' ? 'Análisis asistido ampliado' : 'Análisis determinista del asistente'}
+            <span className={`text-[11px] font-bold px-2 py-1 rounded-full border ${
+              origen === 'PROVEEDOR'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                : 'bg-white border-slate-200 text-slate-500'
+            }`}>
+              {origen === 'PROVEEDOR' ? 'IA real (Gemini)' : 'Guía por reglas'}
             </span>
           </div>
 

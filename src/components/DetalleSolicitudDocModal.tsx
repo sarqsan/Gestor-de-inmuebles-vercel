@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { cabecerasIA } from '../lib/clienteIA';
 import {
   SolicitudDocumentacion,
   ItemDocumentoSolicitado,
@@ -133,7 +134,7 @@ export const DetalleSolicitudDocModal: React.FC<DetalleSolicitudDocModalProps> =
     try {
       const response = await fetch('/api/analizar-documento', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await cabecerasIA(),
         body: JSON.stringify({
           documentBase64: file.base64Data,
           documentUrl: file.url,

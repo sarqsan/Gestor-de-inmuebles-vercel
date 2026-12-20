@@ -19,13 +19,13 @@
     "test:patrimonial": "node --import tsx --test \"src/features/patrimonial/tests/*.test.mjs\"",
     "test:integracion": "npm run test:operaciones && npm run test:patrimonial",
     "test:emulador:operaciones": "node --import tsx --test src/features/operaciones/tests/emulator/operaciones.emulator.mjs",
-  "auditoria:repositorio": "tsx scripts/guardia-a04-repositorio.mts",
-  "auditoria:reglas:matriz": "tsx scripts/diagnostico-b12-list.mts",
-  "auditoria:reglas:list": "tsx scripts/auditoria-reglas-list.mts",
+    "auditoria:repositorio": "tsx scripts/guardia-a04-repositorio.mts",
+    "auditoria:reglas:matriz": "tsx scripts/diagnostico-b12-list.mts",
+    "auditoria:reglas:list": "tsx scripts/auditoria-reglas-list.mts",
     "lint": "tsc --noEmit"
   },
   "dependencies": {
-    "@google/genai": "^2.4.0",
+    "@google/genai": "2.32.0",
     "@tailwindcss/vite": "^4.1.14",
     "@vitejs/plugin-react": "^5.0.4",
     "dotenv": "^17.2.3",
@@ -37,6 +37,7 @@
     "qrcode": "^1.5.4",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
+    "recharts": "^3.11.3",
     "vite": "^6.2.3"
   },
   "devDependencies": {

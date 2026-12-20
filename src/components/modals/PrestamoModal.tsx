@@ -65,6 +65,12 @@ export const PrestamoModal: React.FC<Props> = ({
   const [capital, setCapital] = useState<string>(
     prestamoParaEditar ? String(prestamoParaEditar.capitalInicial || '') : ''
   );
+  const [saldoPendiente, setSaldoPendiente] = useState<string>(
+    prestamoParaEditar?.saldoPendienteActual !== undefined ? String(prestamoParaEditar.saldoPendienteActual) : ''
+  );
+  const [fechaSaldoPendiente, setFechaSaldoPendiente] = useState<string>(
+    prestamoParaEditar?.fechaSaldoPendiente || ''
+  );
   const [tin, setTin] = useState<string>(
     prestamoParaEditar ? String(prestamoParaEditar.tasaInteresAnual || '') : '3,5'
   );
@@ -145,6 +151,8 @@ export const PrestamoModal: React.FC<Props> = ({
       propietarioId: prestamoParaEditar?.propietarioId || '',
       tipo,
       capitalInicial: capitalNum,
+      saldoPendienteActual: saldoPendiente.trim() !== '' ? parseFloat(saldoPendiente.replace(',', '.')) || 0 : undefined,
+      fechaSaldoPendiente: fechaSaldoPendiente.trim() || undefined,
       tasaInteresAnual: tinNum,
       plazoMeses: plazoNum,
       fechaInicio,
@@ -162,6 +170,8 @@ export const PrestamoModal: React.FC<Props> = ({
       inmuebleId,
       tipo,
       capitalNum,
+      saldoPendiente,
+      fechaSaldoPendiente,
       tinNum,
       plazoNum,
       fechaInicio,
@@ -374,6 +384,33 @@ export const PrestamoModal: React.FC<Props> = ({
               <input type="number" step="12" min="1" max="600" className={inputCls} value={plazoMeses} onChange={(e) => setPlazoMeses(e.target.value)} placeholder="360"
                 inputMode="decimal"
                  id="campo-plazo-meses"/>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-3 rounded-xl bg-slate-50 border border-slate-200">
+            <div>
+              <label htmlFor="campo-saldo-pendiente-actual" className={labelCls}>Saldo pendiente actual (€) <span className="font-normal text-slate-400">opcional</span></label>
+              <input
+                id="campo-saldo-pendiente-actual"
+                type="number"
+                step="0.01"
+                min="0"
+                inputMode="decimal"
+                className={inputCls + ' bg-white'}
+                value={saldoPendiente}
+                onChange={(e) => setSaldoPendiente(e.target.value)}
+                placeholder="Para hipotecas ya iniciadas"
+              />
+            </div>
+            <div>
+              <label htmlFor="campo-fecha-saldo-pendiente" className={labelCls}>Fecha del saldo pendiente <span className="font-normal text-slate-400">opcional</span></label>
+              <input
+                id="campo-fecha-saldo-pendiente"
+                type="date"
+                className={inputCls + ' bg-white'}
+                value={fechaSaldoPendiente}
+                onChange={(e) => setFechaSaldoPendiente(e.target.value)}
+              />
             </div>
           </div>
 

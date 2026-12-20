@@ -196,10 +196,17 @@ export const PolizaModal: React.FC<PolizaModalProps> = ({
     setErrorMsg('');
 
     try {
-      const propId = selectedInmueble?.datosFiscales?.propietarioId || 'prop_general';
+      const propId =
+        selectedInmueble?.propietarioId ||
+        selectedInmueble?.propietarioPrincipalId ||
+        selectedInmueble?.datosFiscales?.propietarioId ||
+        polizaToEdit?.propietarioId ||
+        currentUser?.propietarioId ||
+        'prop_general';
       const now = new Date().toISOString();
 
       const polizaData: PolizaSeguro = {
+        ...(polizaToEdit || {}),
         id: polizaToEdit ? polizaToEdit.id : `pol_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
         aseguradora: aseguradora.trim(),
         numeroPoliza: numeroPoliza.trim().toUpperCase(),

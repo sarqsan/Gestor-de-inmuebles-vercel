@@ -144,9 +144,9 @@ export function cuadreRentabilidad(
     return c;
   };
 
-  // 1) Ingresos por alquiler (cobros).
+  // 1) Ingresos por alquiler (cobros no anulados).
   cobros.forEach((cobro) => {
-    if (!cobroEnAnio(cobro, anio)) return;
+    if (cobro.estado === 'ANULADO' || !cobroEnAnio(cobro, anio)) return;
     const fila = asegurar(cobro.inmuebleId);
     const previsto = num(cobro.importePrevisto);
     const cobrado = num(cobro.importeRecibido);
@@ -319,7 +319,7 @@ export function detalleRentabilidad(
     } as Inmueble);
 
   const cobros = args.cobros
-    .filter((c) => c.inmuebleId === inmuebleId && cobroEnAnio(c, anio))
+    .filter((c) => c.inmuebleId === inmuebleId && c.estado !== 'ANULADO' && cobroEnAnio(c, anio))
     .sort((a, b) => {
       const pa = a.periodoMesAnio || '';
       const pb = b.periodoMesAnio || '';

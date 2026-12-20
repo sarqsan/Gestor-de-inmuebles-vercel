@@ -97,7 +97,7 @@ describe('UX-1 · C — Paridad escritorio ↔ móvil', () => {
     const r2 = renderMobileNav(propietario);
     const etiquetasMovil = etiquetasBoton(r2.container);
 
-    for (const etiqueta of ['Mis Viviendas', 'Mi Portal Propietario', 'Mis Cobros', 'Mis Liquidaciones', 'Mis Gastos', 'Mis Contratos']) {
+    for (const etiqueta of ['Mis Viviendas', 'Mi Portal Propietario', 'Ingresos y Gastos', 'Mis Liquidaciones', 'Mis Contratos']) {
       expect(etiquetasPropietario.some((e) => e === etiqueta)).toBe(true);
       expect(etiquetasMovil.some((e) => e.startsWith(etiqueta))).toBe(true); // el móvil añade descripción
     }

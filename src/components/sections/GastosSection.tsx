@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   TrendingDown,
   Plus,
@@ -57,11 +57,14 @@ interface GastosSectionProps {
   inmuebles: Inmueble[];
   currentUser?: UsuarioApp | null;
   onSaveGasto: (gasto: Gasto) => Promise<Gasto | void> | Gasto | void;
+  onUpdateInmueble?: (inmueble: Inmueble) => Promise<void> | void;
   onDeleteGasto: (gastoId: string) => Promise<void> | void;
   onSaveRecurrente: (plantilla: GastoRecurrente) => Promise<void> | void;
   onDeleteRecurrente: (plantillaId: string) => Promise<void> | void;
   onSavePrestamo: (prestamo: Prestamo) => Promise<void> | void;
   onDeletePrestamo: (prestamoId: string) => Promise<void> | void;
+  vistaExterna?: 'gastos' | 'recurrentes' | 'prestamos' | 'rentabilidad';
+  ocultarCabecera?: boolean;
 }
 
 const euro = (n: number): string =>
@@ -90,16 +93,24 @@ export const GastosSection: React.FC<GastosSectionProps> = ({
   inmuebles,
   currentUser,
   onSaveGasto,
+  onUpdateInmueble,
   onDeleteGasto,
   onSaveRecurrente,
   onDeleteRecurrente,
   onSavePrestamo,
   onDeletePrestamo,
+  vistaExterna,
+  ocultarCabecera = false,
 }) => {
   // FASE 2.1/2.2/2.3: apuntes, recurrentes, préstamos y cuadre de rentabilidad.
-  const [vista, setVista] = useState<'gastos' | 'recurrentes' | 'prestamos' | 'rentabilidad'>(
-    'gastos'
+  const [vistaInterna, setVistaInterna] = useState<'gastos' | 'recurrentes' | 'prestamos' | 'rentabilidad'>(
+    vistaExterna || 'gastos'
   );
+  useEffect(() => {
+    if (vistaExterna) setVistaInterna(vistaExterna);
+  }, [vistaExterna]);
+  const vista = vistaExterna || vistaInterna;
+  const setVista = setVistaInterna;
   const [showRecurrenteModal, setShowRecurrenteModal] = useState<boolean>(false);
   const [recurrenteParaEditar, setRecurrenteParaEditar] = useState<GastoRecurrente | null>(null);
   const [recurrenteInmuebleInicial, setRecurrenteInmuebleInicial] = useState<string>('');
@@ -129,8 +140,11 @@ export const GastosSection: React.FC<GastosSectionProps> = ({
   };
 
   const aniosDisponibles = useMemo(() => {
+    const anioActual = new Date().getFullYear();
     const setAnos = new Set<number>();
+    for (let i = 0; i <= 5; i++) setAnos.add(anioActual - i);
     gastos.forEach((g) => {
+      if (g.ejercicioFiscal && Number.isFinite(g.ejercicioFiscal)) setAnos.add(g.ejercicioFiscal);
       if (g.periodoMesAnio) setAnos.add(parseInt(g.periodoMesAnio.split('-')[0], 10));
       else if (g.fechaDevengo) setAnos.add(new Date(g.fechaDevengo).getFullYear());
     });
@@ -146,11 +160,16 @@ export const GastosSection: React.FC<GastosSectionProps> = ({
       if (filtroTipo !== 'TODOS' && g.tipo !== filtroTipo) return false;
       if (filtroCategoria !== 'TODOS' && g.categoria !== filtroCategoria) return false;
       if (filtroAnio !== 'TODOS') {
-        const anio = g.periodoMesAnio
-          ? parseInt(g.periodoMesAnio.split('-')[0], 10)
-          : g.fechaDevengo
-          ? new Date(g.fechaDevengo).getFullYear()
-          : null;
+        const anio =
+          g.ejercicioFiscal && Number.isFinite(g.ejercicioFiscal)
+            ? g.ejercicioFiscal
+            : g.periodoMesAnio
+            ? parseInt(g.periodoMesAnio.split('-')[0], 10)
+            : g.fechaDevengo
+            ? new Date(g.fechaDevengo).getFullYear()
+            : g.fechaPago
+            ? new Date(g.fechaPago).getFullYear()
+            : null;
         if (anio !== Number(filtroAnio)) return false;
       }
       if (term) {
@@ -307,61 +326,91 @@ export const GastosSection: React.FC<GastosSectionProps> = ({
   return (
     <div className="space-y-6">
       {/* Encabezado */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
-            <TrendingDown className="w-6 h-6 text-amber-600" />
-            Gestión de Gastos
-          </h2>
-          <p className="text-sm text-slate-500">
-            Explotación del alquiler frente a financiación hipotecaria, separadas
-            contablemente.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100/70 p-1">
-            <button
-              aria-current={vista === 'gastos' ? 'true' : undefined}
-              onClick={() => setVista('gastos')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
-                vista === 'gastos' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
-              }`}
-            >
-              <LayoutList className="w-3.5 h-3.5" /> Gastos
-            </button>
-            <button
-              aria-current={vista === 'recurrentes' ? 'true' : undefined}
-              onClick={() => setVista('recurrentes')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
-                vista === 'recurrentes' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
-              }`}
-            >
-              <Repeat className="w-3.5 h-3.5" /> Recurrentes
-            </button>
-            <button
-              aria-current={vista === 'prestamos' ? 'true' : undefined}
-              onClick={() => setVista('prestamos')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
-                vista === 'prestamos' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
-              }`}
-            >
-              <Landmark className="w-3.5 h-3.5" /> Préstamos
-            </button>
-            <button
-              aria-current={vista === 'rentabilidad' ? 'true' : undefined}
-              onClick={() => setVista('rentabilidad')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
-                vista === 'rentabilidad' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
-              }`}
-            >
-              <Calculator className="w-3.5 h-3.5" /> Rentabilidad
-            </button>
+      {!ocultarCabecera ? (
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <h2 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
+              <TrendingDown className="w-6 h-6 text-amber-600" />
+              Gestión de Gastos
+            </h2>
+            <p className="text-sm text-slate-500">
+              Explotación del alquiler frente a financiación hipotecaria, separadas
+              contablemente.
+            </p>
           </div>
+          <div className="flex items-center gap-2">
+            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100/70 p-1">
+              <button
+                aria-current={vista === 'gastos' ? 'true' : undefined}
+                onClick={() => setVista('gastos')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
+                  vista === 'gastos' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                <LayoutList className="w-3.5 h-3.5" /> Gastos
+              </button>
+              <button
+                aria-current={vista === 'recurrentes' ? 'true' : undefined}
+                onClick={() => setVista('recurrentes')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
+                  vista === 'recurrentes' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                <Repeat className="w-3.5 h-3.5" /> Recurrentes
+              </button>
+              <button
+                aria-current={vista === 'prestamos' ? 'true' : undefined}
+                onClick={() => setVista('prestamos')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
+                  vista === 'prestamos' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                <Landmark className="w-3.5 h-3.5" /> Préstamos
+              </button>
+              <button
+                aria-current={vista === 'rentabilidad' ? 'true' : undefined}
+                onClick={() => setVista('rentabilidad')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
+                  vista === 'rentabilidad' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                <Calculator className="w-3.5 h-3.5" /> Rentabilidad
+              </button>
+            </div>
+            {vista === 'recurrentes' ? (
+              <button
+                onClick={abrirAltaRecurrente}
+                disabled={inmuebles.length === 0}
+                className="inline-flex items-center gap-2 px-4 py-2.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-sm font-semibold rounded-xl shadow-sm transition"
+              >
+                <Plus className="w-4 h-4" /> Nuevo recurrente
+              </button>
+            ) : vista === 'prestamos' ? (
+              <button
+                onClick={abrirAltaPrestamo}
+                disabled={inmuebles.length === 0}
+                className="inline-flex items-center gap-2 px-4 py-2.5 bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white text-sm font-semibold rounded-xl shadow-sm transition"
+              >
+                <Plus className="w-4 h-4" /> Nuevo préstamo
+              </button>
+            ) : vista === 'gastos' ? (
+              <button
+                onClick={abrirAlta}
+                disabled={inmuebles.length === 0}
+                className="inline-flex items-center gap-2 px-4 py-2.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-sm font-semibold rounded-xl shadow-sm transition"
+              >
+                <Plus className="w-4 h-4" /> Nuevo gasto
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : (vista === 'recurrentes' || vista === 'prestamos' || vista === 'gastos') ? (
+        <div className="flex items-center justify-end">
           {vista === 'recurrentes' ? (
             <button
               onClick={abrirAltaRecurrente}
               disabled={inmuebles.length === 0}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-sm font-semibold rounded-xl shadow-sm transition"
+              className="inline-flex items-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-semibold rounded-xl shadow-sm transition"
             >
               <Plus className="w-4 h-4" /> Nuevo recurrente
             </button>
@@ -369,21 +418,21 @@ export const GastosSection: React.FC<GastosSectionProps> = ({
             <button
               onClick={abrirAltaPrestamo}
               disabled={inmuebles.length === 0}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white text-sm font-semibold rounded-xl shadow-sm transition"
+              className="inline-flex items-center gap-2 px-4 py-2 bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white text-xs font-semibold rounded-xl shadow-sm transition"
             >
               <Plus className="w-4 h-4" /> Nuevo préstamo
             </button>
-          ) : vista === 'gastos' ? (
+          ) : (
             <button
               onClick={abrirAlta}
               disabled={inmuebles.length === 0}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-sm font-semibold rounded-xl shadow-sm transition"
+              className="inline-flex items-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-semibold rounded-xl shadow-sm transition"
             >
               <Plus className="w-4 h-4" /> Nuevo gasto
             </button>
-          ) : null}
+          )}
         </div>
-      </div>
+      ) : null}
 
       {vista === 'rentabilidad' && (
         <RentabilidadPanel cobros={cobros} gastos={gastos} inmuebles={inmuebles} />
@@ -897,6 +946,7 @@ export const GastosSection: React.FC<GastosSectionProps> = ({
           inmuebleIdInicial={inmuebleIdInicial}
           currentUser={currentUser}
           onSave={onSaveGasto}
+          onUpdateInmueble={onUpdateInmueble}
           onClose={() => setShowModal(false)}
         />
       )}

@@ -1,4 +1,51 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Paletas visuales configurables por el propietario desde el Panel de Control */
+:root,
+[data-tema='light-exec'] {
+  --app-bg: #f8fafc;
+  --app-surface: #ffffff;
+  --app-surface-2: #f1f5f9;
+  --app-border: #e2e8f0;
+  --app-text: #0f172a;
+  --app-muted: #64748b;
+  --app-accent: #4f46e5;
+  --app-accent-soft: rgba(79, 70, 229, 0.1);
+}
+
+[data-tema='slate-indigo'] {
+  --app-bg: #0b1020;
+  --app-surface: #12182d;
+  --app-surface-2: #19223d;
+  --app-border: rgba(148, 163, 184, 0.18);
+  --app-text: #f1f5f9;
+  --app-muted: #94a3b8;
+  --app-accent: #6366f1;
+  --app-accent-soft: rgba(99, 102, 241, 0.16);
+}
+
+[data-tema='emerald-wealth'] {
+  --app-bg: #071412;
+  --app-surface: #0d221f;
+  --app-surface-2: #13302b;
+  --app-border: rgba(52, 211, 153, 0.18);
+  --app-text: #ecfdf5;
+  --app-muted: #86b5aa;
+  --app-accent: #10b981;
+  --app-accent-soft: rgba(16, 185, 129, 0.16);
+}
+
+[data-tema='ocean-night'] {
+  --app-bg: #071120;
+  --app-surface: #0f1f36;
+  --app-surface-2: #162b4a;
+  --app-border: rgba(56, 189, 248, 0.2);
+  --app-text: #f0f9ff;
+  --app-muted: #8cb2cf;
+  --app-accent: #0ea5e9;
+  --app-accent-soft: rgba(14, 165, 233, 0.16);
+}
 
 /*
  * BLOQUE 10 · UX-5 — AJUSTES MÓVILES REALES (no estéticos).

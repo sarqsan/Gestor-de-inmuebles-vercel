@@ -50,37 +50,33 @@ function seccionesDeclaradas(): SectionType[] {
 }
 
 const GRUPOS_ESPERADOS: { id: GrupoNavId; nombre: string }[] = [
-  { id: 'CONTROL', nombre: 'Inicio y control' },
-  { id: 'CARTERA', nombre: 'Cartera y propiedad' },
-  { id: 'ECONOMICO', nombre: 'Económico' },
-  { id: 'COMERCIAL', nombre: 'Comercial y alquiler' },
-  { id: 'OPERACIONES', nombre: 'Operaciones y seguros' },
+  { id: 'CONTROL', nombre: 'Inicio' },
+  { id: 'CARTERA', nombre: 'Mis Viviendas' },
+  { id: 'COMERCIAL', nombre: 'Alquilar' },
+  { id: 'OPERACIONES', nombre: 'Día a día' },
+  { id: 'ECONOMICO', nombre: 'Dinero e Impuestos' },
   { id: 'SISTEMA', nombre: 'Sistema' },
 ];
 
-/** Orden de render esperado (contrato de UX-1; cualquier cambio es deliberado). */
+/** Orden de render esperado (reorganizado por ciclo de vida del alquiler). */
 const ORDEN_ESPERADO: Record<PerfilNavegacion, SectionType[]> = {
   ADMINISTRADOR: [
     'dashboard', 'administracion',
-    // AUDITORÍA 2026-09-29: `datos` tras `propietarios` (decisión deliberada FASE 16/22).
     'inmuebles', 'propietarios', 'datos', 'inversion', 'inquilinos', 'suministros',
-    'cobros', 'tesoreria', 'gastos', 'financiacion', 'conciliacion', 'facturacion', 'fiscal', 'informes', 'morosidad',
     'candidatos', 'preseleccionados', 'seguro_impago', 'formalizacion', 'recomercializacion', 'analisis',
     'incidencias', 'operaciones', 'polizas', 'actas',
+    'cobros', 'tesoreria', 'financiacion', 'conciliacion', 'facturacion', 'fiscal', 'informes', 'morosidad',
     'configuracion', 'ayuda',
   ],
   PROPIETARIO: [
     'dashboard',
-    // AUDITORÍA 2026-09-29: `datos` tras `propietarios` (Importar/Exportar de primer nivel).
-    // 2026-10-01: `titulares` («Propietarios / Titulares») es la entrada del PROPIETARIO hacia su
-    // ficha de titular; antes el aviso «créalo desde Propietarios/Titulares» no llevaba a ningún sitio.
     'propietarios', 'inmuebles', 'titulares', 'datos', 'inversion', 'suministros',
-    'cobros', 'tesoreria', 'gastos', 'financiacion', 'conciliacion', 'facturacion', 'fiscal', 'informes',
-    'formalizacion', 'recomercializacion',
+    'candidatos', 'preseleccionados', 'seguro_impago', 'formalizacion', 'recomercializacion', 'analisis',
     'incidencias', 'operaciones', 'polizas', 'actas',
+    'cobros', 'tesoreria', 'financiacion', 'conciliacion', 'facturacion', 'fiscal', 'informes',
     'configuracion', 'ayuda',
   ],
-  PROFESIONAL: ['administracion', 'inmuebles', 'cobros', 'formalizacion', 'configuracion', 'ayuda'],
+  PROFESIONAL: ['administracion', 'inmuebles', 'formalizacion', 'cobros', 'configuracion', 'ayuda'],
 };
 
 const PERFILES: PerfilNavegacion[] = ['ADMINISTRADOR', 'PROPIETARIO', 'PROFESIONAL'];
@@ -165,24 +161,24 @@ describe('UX-1 · A — Catálogo de navegación', () => {
 
 // ── B. Perfiles ──────────────────────────────────────────────────────────────
 describe('UX-1 · B — Navegación por perfil', () => {
-  it('ADMINISTRADOR: 29 destinos en el orden aprobado', () => {
+  it('ADMINISTRADOR: 28 destinos en el orden aprobado', () => {
     const s = seccionesDePerfil('ADMINISTRADOR');
     expect(s).toEqual(ORDEN_ESPERADO.ADMINISTRADOR);
-    expect(s.length).toBe(29);
+    expect(s.length).toBe(28);
   });
 
-  it('PROPIETARIO: 23 destinos, sin secciones de gestión interna', () => {
+  it('PROPIETARIO: 26 destinos, incluye ciclo completo de alquiler sin secciones de administración global', () => {
     const s = seccionesDePerfil('PROPIETARIO');
     expect(s).toEqual(ORDEN_ESPERADO.PROPIETARIO);
-    expect(s.length).toBe(23);
+    expect(s.length).toBe(26);
     // AUDITORÍA 2026-09-29 (FASE 16): Importar/Exportar es destino de primer nivel.
     expect(s).toContain('datos');
     expect(s.indexOf('datos')).toBeLessThan(s.indexOf('inversion'));
-    for (const prohibida of ['inquilinos', 'morosidad', 'candidatos', 'preseleccionados', 'seguro_impago', 'analisis', 'administracion'] as SectionType[]) {
+    for (const prohibida of ['inquilinos', 'morosidad', 'administracion'] as SectionType[]) {
       expect(s).not.toContain(prohibida);
     }
-    // Conservadas explícitamente (invariante del BLOQUE E, sin regresión de navegación)
-    for (const requerida of ['suministros', 'incidencias', 'inmuebles', 'formalizacion', 'cobros', 'tesoreria', 'actas'] as SectionType[]) {
+    // Ciclo completo del propietario: viviendas, candidatos, visitas, seguro impago, contratos y gestión diaria.
+    for (const requerida of ['candidatos', 'preseleccionados', 'seguro_impago', 'analisis', 'suministros', 'incidencias', 'inmuebles', 'formalizacion', 'cobros', 'tesoreria', 'actas', 'polizas', 'fiscal'] as SectionType[]) {
       expect(s).toContain(requerida);
     }
   });
@@ -258,7 +254,7 @@ describe('UX-1 · E — Seis grupos aprobados', () => {
       CONTROL: ['dashboard', 'administracion'],
       // AUDITORÍA 2026-09-29: `datos` se ofrece dentro de CARTERA (decisión deliberada).
       CARTERA: ['inmuebles', 'propietarios', 'datos', 'inversion', 'inquilinos', 'suministros'],
-      ECONOMICO: ['cobros', 'tesoreria', 'gastos', 'financiacion', 'conciliacion', 'facturacion', 'fiscal', 'informes', 'morosidad'],
+      ECONOMICO: ['cobros', 'tesoreria', 'financiacion', 'conciliacion', 'facturacion', 'fiscal', 'informes', 'morosidad'],
       COMERCIAL: ['candidatos', 'preseleccionados', 'seguro_impago', 'formalizacion', 'recomercializacion', 'analisis'],
       OPERACIONES: ['incidencias', 'operaciones', 'polizas', 'actas'],
       SISTEMA: ['configuracion', 'ayuda'],
@@ -266,9 +262,9 @@ describe('UX-1 · E — Seis grupos aprobados', () => {
   });
 
   it('PROPIETARIO y PROFESIONAL sólo reciben grupos con contenido', () => {
-    expect(gruposDePerfil('PROPIETARIO').map((g) => g.id)).toEqual(['CONTROL', 'CARTERA', 'ECONOMICO', 'COMERCIAL', 'OPERACIONES', 'SISTEMA']);
+    expect(gruposDePerfil('PROPIETARIO').map((g) => g.id)).toEqual(['CONTROL', 'CARTERA', 'COMERCIAL', 'OPERACIONES', 'ECONOMICO', 'SISTEMA']);
     expect(gruposDePerfil('PROFESIONAL').map((g) => g.id)).toEqual(['CONTROL', 'CARTERA', 'SISTEMA']);
-    expect(gruposDePerfil('PROFESIONAL', { gestorPatrimonial: true }).map((g) => g.id)).toEqual(['CONTROL', 'CARTERA', 'ECONOMICO', 'COMERCIAL', 'SISTEMA']);
+    expect(gruposDePerfil('PROFESIONAL', { gestorPatrimonial: true }).map((g) => g.id)).toEqual(['CONTROL', 'CARTERA', 'COMERCIAL', 'ECONOMICO', 'SISTEMA']);
   });
 });
 
@@ -279,9 +275,9 @@ describe('UX-1 · F — Nomenclatura confirmada (D-4)', () => {
     return etiquetaDeItem(def, perfil);
   };
 
-  it('dashboard → «Centro de Control» para ADMINISTRADOR y PROPIETARIO', () => {
+  it('dashboard → «Centro de Control» para ADMINISTRADOR y «Panel Principal» para PROPIETARIO', () => {
     expect(etiqueta('dashboard', 'ADMINISTRADOR')).toBe('Centro de Control');
-    expect(etiqueta('dashboard', 'PROPIETARIO')).toBe('Centro de Control');
+    expect(etiqueta('dashboard', 'PROPIETARIO')).toBe('Panel Principal');
   });
 
   it('administracion → «Administración y Seguridad» para ADMINISTRADOR', () => {
@@ -299,7 +295,7 @@ describe('UX-1 · F — Nomenclatura confirmada (D-4)', () => {
     expect(etiqueta('inmuebles', 'PROPIETARIO')).toBe('Mis Viviendas');
     expect(etiqueta('inmuebles', 'PROFESIONAL')).toBe('Viviendas Asignadas');
     expect(etiqueta('formalizacion', 'PROPIETARIO')).toBe('Mis Contratos');
-    expect(etiqueta('cobros', 'PROPIETARIO')).toBe('Mis Cobros');
+    expect(etiqueta('cobros', 'PROPIETARIO')).toBe('Ingresos y Gastos');
     expect(etiqueta('tesoreria', 'PROPIETARIO')).toBe('Mis Liquidaciones');
     expect(etiqueta('actas', 'ADMINISTRADOR')).toBe('Actas Entrada/Salida');
     expect(etiqueta('incidencias', 'PROPIETARIO')).toBe('Incidencias');

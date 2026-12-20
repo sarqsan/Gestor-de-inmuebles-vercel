@@ -42,9 +42,15 @@ import {
   EnlaceRegistro,
   Especialidad,
   ModulosConfig,
+  DEFAULT_MODULOS_CONFIG,
   ROLES_PREDEFINIDOS,
   PERMISOS_SISTEMA,
 } from '../../types';
+import {
+  normalizarDatosResponsableRGPD,
+  textoResponsablePolitica,
+  type DatosResponsableRGPD,
+} from '../../privacidad/politicaPrivacidad';
 import {
   buildPrefillUsuarioDesdePropietario,
   buildUrlInvitacion,
@@ -230,6 +236,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [userProfileFilter, setUserProfileFilter] = useState<string>('TODOS');
   const [userStatusFilter, setUserStatusFilter] = useState<string>('TODOS');
+  const [soloSolicitudesRGPD, setSoloSolicitudesRGPD] = useState(false);
 
   // Inmuebles filters
   const [inmuebleSearch, setInmuebleSearch] = useState('');
@@ -245,6 +252,61 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
   const [errorPersona, setErrorPersona] = useState('');
   const [guardandoPersona, setGuardandoPersona] = useState(false);
   const esMasterIdentidad = currentUser.email?.toLowerCase() === 'sarqsan2@gmail.com';
+
+  // Formulario editable de datos legales del responsable (RGPD)
+  const [rgpdForm, setRgpdForm] = useState<DatosResponsableRGPD>({
+    nombreRazonSocial: modulosConfig?.datosResponsableRGPD?.nombreRazonSocial ?? '',
+    nifCif: modulosConfig?.datosResponsableRGPD?.nifCif ?? '',
+    domicilio: modulosConfig?.datosResponsableRGPD?.domicilio ?? '',
+    emailPrivacidad: modulosConfig?.datosResponsableRGPD?.emailPrivacidad ?? '',
+  });
+  const [rgpdGuardando, setRgpdGuardando] = useState(false);
+  const [rgpdError, setRgpdError] = useState('');
+  const [rgpdGuardadoOk, setRgpdGuardadoOk] = useState(false);
+
+  useEffect(() => {
+    setRgpdForm({
+      nombreRazonSocial: modulosConfig?.datosResponsableRGPD?.nombreRazonSocial ?? '',
+      nifCif: modulosConfig?.datosResponsableRGPD?.nifCif ?? '',
+      domicilio: modulosConfig?.datosResponsableRGPD?.domicilio ?? '',
+      emailPrivacidad: modulosConfig?.datosResponsableRGPD?.emailPrivacidad ?? '',
+    });
+  }, [
+    modulosConfig?.datosResponsableRGPD?.nombreRazonSocial,
+    modulosConfig?.datosResponsableRGPD?.nifCif,
+    modulosConfig?.datosResponsableRGPD?.domicilio,
+    modulosConfig?.datosResponsableRGPD?.emailPrivacidad,
+  ]);
+
+  const handleGuardarResponsableRGPD = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSaveModulosConfig) return;
+    setRgpdError('');
+    setRgpdGuardadoOk(false);
+    const limpios = normalizarDatosResponsableRGPD(rgpdForm);
+    if (limpios.emailPrivacidad && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(limpios.emailPrivacidad)) {
+      setRgpdError('El correo de privacidad no tiene un formato válido.');
+      return;
+    }
+    setRgpdGuardando(true);
+    try {
+      const base: ModulosConfig = { ...DEFAULT_MODULOS_CONFIG, ...(modulosConfig ?? {}) };
+      await onSaveModulosConfig({
+        ...base,
+        datosResponsableRGPD: limpios,
+      });
+      setRgpdGuardadoOk(true);
+      avisarOperacion({
+        tipo: 'exito',
+        mensaje: 'Datos de privacidad guardados',
+        detalle: 'La Política de Privacidad ya muestra la información actualizada en toda la aplicación.',
+      });
+    } catch (err) {
+      setRgpdError(mensajeDeErrorUsuario(err, 'No se pudieron guardar los datos de privacidad.'));
+    } finally {
+      setRgpdGuardando(false);
+    }
+  };
   useEffect(() => {
     if (!esMasterIdentidad || activeSection !== 'propietarios') return;
     let vigente = true;
@@ -340,6 +402,11 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
   };
 
   // Filtered Users
+  const pendientesRGPD = useMemo(
+    () => usuarios.filter((u) => u.solicitudBorradoRGPD?.estado === 'PENDIENTE').length,
+    [usuarios]
+  );
+
   const filteredUsuarios = useMemo(() => {
     return usuarios.filter((u) => {
       const matchesSearch =
@@ -348,9 +415,10 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
         (u.apellidos && u.apellidos.toLowerCase().includes(searchQuery.toLowerCase()));
       const matchesProfile = userProfileFilter === 'TODOS' || u.tipoPerfil === userProfileFilter;
       const matchesStatus = userStatusFilter === 'TODOS' || u.estado === userStatusFilter;
-      return matchesSearch && matchesProfile && matchesStatus;
+      const matchesRGPD = !soloSolicitudesRGPD || u.solicitudBorradoRGPD?.estado === 'PENDIENTE';
+      return matchesSearch && matchesProfile && matchesStatus && matchesRGPD;
     });
-  }, [usuarios, searchQuery, userProfileFilter, userStatusFilter]);
+  }, [usuarios, searchQuery, userProfileFilter, userStatusFilter, soloSolicitudesRGPD]);
 
   // Filtered Inmuebles for Global Inspection
   const filteredInmuebles = useMemo(() => {
@@ -761,6 +829,32 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
         {/* SUB-VIEW 2: USUARIOS */}
         {activeSection === 'usuarios' && (
           <div className="space-y-4">
+            {pendientesRGPD > 0 && (
+              <div className="p-4 rounded-2xl bg-amber-950/50 border border-amber-700/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-amber-100">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold">
+                      {pendientesRGPD}{' '}
+                      {pendientesRGPD === 1
+                        ? 'solicitud de eliminación RGPD pendiente'
+                        : 'solicitudes de eliminación RGPD pendientes'}
+                    </p>
+                    <p className="text-[11px] text-amber-200/80 mt-0.5">
+                      Revisa la cuenta, da de baja el acceso si procede y marca la solicitud como atendida.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSoloSolicitudesRGPD((v) => !v)}
+                  className="px-3.5 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl font-bold shrink-0 cursor-pointer transition-colors"
+                >
+                  {soloSolicitudesRGPD ? 'Ver todos los usuarios' : 'Filtrar pendientes RGPD'}
+                </button>
+              </div>
+            )}
+
             {/* Filters */}
             <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl flex flex-col md:flex-row gap-3 items-center justify-between">
               <div className="relative w-full md:w-80">
@@ -831,6 +925,11 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                                   SUPERADMIN
                                 </span>
                               )}
+                              {u.solicitudBorradoRGPD?.estado === 'PENDIENTE' && (
+                                <span className="ml-2 px-1.5 py-0.5 rounded text-[9px] bg-rose-500/20 text-rose-300 border border-rose-500/40 font-bold">
+                                  SOLICITUD RGPD
+                                </span>
+                              )}
                             </div>
                           </div>
                         </td>
@@ -886,6 +985,28 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                           >
                             <Pencil className="w-3.5 h-3.5 inline-block" />
                           </button>
+                          {u.solicitudBorradoRGPD?.estado === 'PENDIENTE' && (
+                            <button
+                              onClick={async () => {
+                                await onSaveUsuario({
+                                  ...u,
+                                  solicitudBorradoRGPD: {
+                                    ...u.solicitudBorradoRGPD!,
+                                    estado: 'ATENDIDA',
+                                    atendidaEn: new Date().toISOString(),
+                                  },
+                                });
+                                avisarOperacion({
+                                  tipo: 'exito',
+                                  mensaje: `Solicitud RGPD de ${u.email} marcada como atendida.`,
+                                });
+                              }}
+                              title="Marcar solicitud de eliminación RGPD como atendida"
+                              className="px-2.5 py-1 mr-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer bg-rose-950/50 text-rose-300 border border-rose-800/60 hover:bg-rose-900/60"
+                            >
+                              Atender RGPD
+                            </button>
+                          )}
                           {u.id !== currentUser.id &&
                             !esUsuarioMaster(u) &&
                             !u.roles?.includes('SUPERADMIN') &&
@@ -1231,36 +1352,249 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
         {/* SUB-VIEW 6: CONFIGURACIÓN DE PLATAFORMA */}
         {activeSection === 'configuracion' && (
           <div className="space-y-6">
-            {/* Módulos Config */}
+            {/* Datos del responsable del tratamiento (RGPD) */}
+            <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl">
+              <div className="flex items-start justify-between gap-3 flex-wrap mb-4">
+                <div className="flex items-start gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-blue-500/15 border border-blue-500/30 flex items-center justify-center text-blue-300 shrink-0">
+                    <ShieldCheck className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-white">
+                      Datos del responsable de datos (RGPD)
+                    </h3>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Se muestran automáticamente en la Política de Privacidad de todos los perfiles (también antes de iniciar sesión y en los formularios de candidatos).
+                    </p>
+                  </div>
+                </div>
+                {rgpdGuardadoOk && (
+                  <span className="px-2.5 py-1 text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 rounded-lg inline-flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Guardado
+                  </span>
+                )}
+              </div>
+
+              <form onSubmit={handleGuardarResponsableRGPD} className="space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label
+                      htmlFor="rgpd-nombre"
+                      className="block text-[11px] font-semibold text-slate-300 mb-1.5"
+                    >
+                      Nombre o razón social
+                    </label>
+                    <input
+                      id="rgpd-nombre"
+                      type="text"
+                      value={rgpdForm.nombreRazonSocial ?? ''}
+                      onChange={(e) => {
+                        setRgpdGuardadoOk(false);
+                        setRgpdForm((prev) => ({ ...prev, nombreRazonSocial: e.target.value }));
+                      }}
+                      disabled={!esMasterIdentidad || !onSaveModulosConfig}
+                      placeholder="Ej. Nombre completo o Gestión Inmobiliaria S.L."
+                      className="w-full px-3.5 py-2 bg-slate-950/70 border border-slate-700 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-hidden focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="rgpd-nif"
+                      className="block text-[11px] font-semibold text-slate-300 mb-1.5"
+                    >
+                      NIF / CIF
+                    </label>
+                    <input
+                      id="rgpd-nif"
+                      type="text"
+                      value={rgpdForm.nifCif ?? ''}
+                      onChange={(e) => {
+                        setRgpdGuardadoOk(false);
+                        setRgpdForm((prev) => ({ ...prev, nifCif: e.target.value }));
+                      }}
+                      disabled={!esMasterIdentidad || !onSaveModulosConfig}
+                      placeholder="Ej. 12345678A o B12345678"
+                      className="w-full px-3.5 py-2 bg-slate-950/70 border border-slate-700 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-hidden focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="rgpd-domicilio"
+                      className="block text-[11px] font-semibold text-slate-300 mb-1.5"
+                    >
+                      Domicilio fiscal o de contacto
+                    </label>
+                    <input
+                      id="rgpd-domicilio"
+                      type="text"
+                      value={rgpdForm.domicilio ?? ''}
+                      onChange={(e) => {
+                        setRgpdGuardadoOk(false);
+                        setRgpdForm((prev) => ({ ...prev, domicilio: e.target.value }));
+                      }}
+                      disabled={!esMasterIdentidad || !onSaveModulosConfig}
+                      placeholder="Ej. Calle Ejemplo 12, 28001 Madrid"
+                      className="w-full px-3.5 py-2 bg-slate-950/70 border border-slate-700 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-hidden focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="rgpd-email"
+                      className="block text-[11px] font-semibold text-slate-300 mb-1.5"
+                    >
+                      Correo electrónico de privacidad
+                    </label>
+                    <input
+                      id="rgpd-email"
+                      type="email"
+                      value={rgpdForm.emailPrivacidad ?? ''}
+                      onChange={(e) => {
+                        setRgpdGuardadoOk(false);
+                        setRgpdForm((prev) => ({ ...prev, emailPrivacidad: e.target.value }));
+                      }}
+                      disabled={!esMasterIdentidad || !onSaveModulosConfig}
+                      placeholder="Ej. privacidad@tudominio.es"
+                      className="w-full px-3.5 py-2 bg-slate-950/70 border border-slate-700 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-hidden focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+                    />
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800 text-[11px] text-slate-300 leading-relaxed">
+                  <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                    Vista previa en la Política de Privacidad
+                  </span>
+                  {textoResponsablePolitica(rgpdForm)}
+                </div>
+
+                {rgpdError && (
+                  <div className="p-3 rounded-xl bg-red-950/40 border border-red-800/60 text-xs text-red-300">
+                    {rgpdError}
+                  </div>
+                )}
+
+                {!esMasterIdentidad ? (
+                  <p className="text-[11px] text-slate-400">
+                    Solo la cuenta administradora principal puede modificar estos datos.
+                  </p>
+                ) : (
+                  <div className="flex items-center justify-end">
+                    <button
+                      type="submit"
+                      disabled={rgpdGuardando || !onSaveModulosConfig}
+                      className="px-4 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>{rgpdGuardando ? 'Guardando...' : 'Guardar datos RGPD'}</span>
+                    </button>
+                  </div>
+                )}
+              </form>
+            </div>
+
+            {/* Control temporal del importador RentaSync para cuentas de propietarios */}
+            {modulosConfig && (
+              <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h3 className="text-sm font-bold text-white">
+                    Migración desde RentaSync (herramienta temporal)
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-1 max-w-2xl">
+                    Como administrador siempre puedes verla en <strong>Importar / Exportar</strong>. Activa este
+                    interruptor solo mientras necesites migrar datos desde una cuenta de propietario; al terminar,
+                    déjalo desactivado para que los demás usuarios no encuentren errores de formato.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={!esMasterIdentidad || !onSaveModulosConfig}
+                  onClick={async () => {
+                    if (!onSaveModulosConfig) return;
+                    const base: ModulosConfig = { ...DEFAULT_MODULOS_CONFIG, ...(modulosConfig ?? {}) };
+                    const nuevoValor = !(base.permitirMigracionRentasync !== false);
+                    try {
+                      await onSaveModulosConfig({
+                        ...base,
+                        permitirMigracionRentasync: nuevoValor,
+                      });
+                      avisarOperacion({
+                        tipo: 'exito',
+                        mensaje: nuevoValor
+                          ? 'Migración RentaSync habilitada para propietarios'
+                          : 'Migración RentaSync ocultada a propietarios',
+                        detalle: nuevoValor
+                          ? 'Recuerda desactivarla cuando termines de importar.'
+                          : 'Solo el administrador sigue viéndola.',
+                      });
+                    } catch (err) {
+                      avisarOperacion({
+                        tipo: 'error',
+                        mensaje: 'No se pudo cambiar el ajuste',
+                        detalle: mensajeDeErrorUsuario(err, 'Inténtalo de nuevo.'),
+                      });
+                    }
+                  }}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 shrink-0 cursor-pointer disabled:opacity-50 transition-colors ${
+                    modulosConfig.permitirMigracionRentasync !== false
+                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                      : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
+                  }`}
+                >
+                  {modulosConfig.permitirMigracionRentasync !== false ? (
+                    <>
+                      <ToggleRight className="w-5 h-5" />
+                      <span>Visible para propietarios</span>
+                    </>
+                  ) : (
+                    <>
+                      <ToggleLeft className="w-5 h-5" />
+                      <span>Solo administrador</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+
+            {/* Módulos Config (informativo — sin enforcement en reglas/rutas) */}
             {modulosConfig && (
               <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl">
-                <h3 className="text-sm font-bold text-white mb-2">Módulos Globales de la Plataforma</h3>
+                <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
+                  <h3 className="text-sm font-bold text-white">Módulos Globales de la Plataforma</h3>
+                  <span className="px-2 py-0.5 text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30 rounded-md">
+                    INFORMATIVO
+                  </span>
+                </div>
                 <p className="text-xs text-slate-400 mb-6">
-                  Habilita o deshabilita funciones operativas a nivel de sistema.
+                  Estos indicadores son solo informativos: la autorización real la determinan el perfil del usuario y las reglas de Firestore.
                 </p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {(Object.keys(modulosConfig) as Array<keyof ModulosConfig>).map((key) => {
-                    const isEnabled = modulosConfig[key];
+                  {(Object.keys(modulosConfig) as Array<keyof ModulosConfig>)
+                    .filter((key) => typeof modulosConfig[key] === 'boolean')
+                    .map((key) => {
+                      const isEnabled = modulosConfig[key];
                     return (
                       <div
                         key={key}
-                        className="p-4 bg-slate-950/60 border border-slate-800 rounded-xl flex items-center justify-between"
+                        className="p-4 bg-slate-950/60 border border-slate-800 rounded-xl flex items-center justify-between opacity-80"
                       >
                         <div>
                           <p className="text-xs font-semibold text-white capitalize">
                             {key.replace(/([A-Z])/g, ' $1')}
                           </p>
                           <p className="text-[10px] text-slate-500">
-                            {isEnabled ? 'Módulo Activo' : 'Módulo Desactivado'}
+                            {isEnabled ? 'Registrado como activo (informativo)' : 'Registrado como inactivo (informativo)'}
                           </p>
                         </div>
                         <button
-                          onClick={() => handleToggleModulo(key)}
-                          className={`p-1.5 rounded-lg transition-all cursor-pointer ${
+                          type="button"
+                          disabled
+                          aria-disabled="true"
+                          title="Control informativo: no restringe el acceso real"
+                          className={`p-1.5 rounded-lg cursor-not-allowed ${
                             isEnabled
-                              ? 'text-emerald-400 hover:text-emerald-300 bg-emerald-500/10'
-                              : 'text-slate-600 hover:text-slate-400 bg-slate-900'
+                              ? 'text-emerald-400/70 bg-emerald-500/10'
+                              : 'text-slate-600 bg-slate-900'
                           }`}
                         >
                           {isEnabled ? (

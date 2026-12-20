@@ -36,7 +36,7 @@ interface SeguroImpagoSectionProps {
   candidatos: Candidato[];
   inmuebles: Inmueble[];
   onOpenCrearModal: () => void;
-  onOpenConfigModal: () => void;
+  onOpenConfigModal?: () => void;
   onOpenDetalleModal: (solicitud: SolicitudSeguroImpago) => void;
   onDeleteSolicitud: (solicitudId: string) => void;
 }
@@ -103,13 +103,15 @@ export const SeguroImpagoSection: React.FC<SeguroImpagoSectionProps> = ({
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
-          <button
-            onClick={onOpenConfigModal}
-            className="px-3.5 py-2.5 text-xs font-bold text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors flex items-center gap-2 border border-slate-200 shadow-2xs"
-          >
-            <Settings className="w-4 h-4 text-slate-600" />
-            Configurar Aseguradoras
-          </button>
+          {onOpenConfigModal && (
+            <button
+              onClick={onOpenConfigModal}
+              className="px-3.5 py-2.5 text-xs font-bold text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors flex items-center gap-2 border border-slate-200 shadow-2xs cursor-pointer"
+            >
+              <Settings className="w-4 h-4 text-slate-600" />
+              Configurar Aseguradoras
+            </button>
+          )}
 
           <button
             onClick={onOpenCrearModal}

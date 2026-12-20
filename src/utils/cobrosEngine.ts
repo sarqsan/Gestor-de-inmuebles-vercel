@@ -262,10 +262,55 @@ export interface ResumenFiscalInmuebleAnual {
 }
 
 /**
+ * Devuelve la renta mensual aplicable a un periodo `YYYY-MM` respetando
+ * `contrato.historialRentas` (subidas o ajustes con fecha de vigencia).
+ * Si no hay historial o ningún cambio aplica aún, devuelve `contrato.rentaMensual`.
+ */
+export function rentaVigenteEnPeriodo(
+  contrato: Pick<ContratoFormalizacion, 'rentaMensual' | 'historialRentas'>,
+  periodoMesAnio: string
+): number {
+  const base = Number(contrato.rentaMensual) || 0;
+  const hist = contrato.historialRentas;
+  if (!Array.isArray(hist) || hist.length === 0) return base;
+  const ordenados = [...hist]
+    .filter((h) => h && typeof h.fechaVigencia === 'string' && h.fechaVigencia.length >= 7 && Number.isFinite(Number(h.rentaMensual)))
+    .sort((a, b) => a.fechaVigencia.localeCompare(b.fechaVigencia));
+  if (ordenados.length === 0) return base;
+
+  let aplicable: number | undefined;
+  for (const h of ordenados) {
+    if (h.fechaVigencia.slice(0, 7) <= periodoMesAnio) {
+      aplicable = Number(h.rentaMensual);
+    }
+  }
+  return aplicable !== undefined ? aplicable : base;
+}
+
+/**
  * Genera o complementa los periodos mensuales de cobro para un contrato.
  * REGLA ESTRICTA: Los periodos que ya existen NO se recalculan ni sobrescriben.
  * Conservan su importe previsto original, pagos registrados, justificantes y trazabilidad.
  */
+export function extractYearMonth(fechaStr?: string): { year: number; month: number } | null {
+  if (!fechaStr || typeof fechaStr !== 'string') return null;
+  const trimmed = fechaStr.trim();
+  const isoMatch = trimmed.match(/^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?/);
+  if (isoMatch) {
+    const year = Number(isoMatch[1]);
+    const month = Number(isoMatch[2]);
+    if (Number.isInteger(year) && year >= 1900 && year <= 2200 && Number.isInteger(month) && month >= 1 && month <= 12) {
+      return { year, month };
+    }
+  }
+  const parsed = Date.parse(trimmed);
+  if (!isNaN(parsed)) {
+    const d = new Date(parsed);
+    return { year: d.getFullYear(), month: d.getMonth() + 1 };
+  }
+  return null;
+}
+
 export function generarPeriodosParaContrato(
   contrato: ContratoFormalizacion,
   limiteMesesFuturos: number = 2
@@ -276,13 +321,13 @@ export function generarPeriodosParaContrato(
     existingMap.set(c.periodoMesAnio, c);
   }
 
-  // Determinar fecha de inicio
+  // Determinar fecha de inicio (sin desfase de zona horaria)
   let startYear: number;
   let startMonth: number; // 1-12
-  if (contrato.fechaInicioContrato && !isNaN(Date.parse(contrato.fechaInicioContrato))) {
-    const d = new Date(contrato.fechaInicioContrato);
-    startYear = d.getFullYear();
-    startMonth = d.getMonth() + 1;
+  const inicioYM = extractYearMonth(contrato.fechaInicioContrato);
+  if (inicioYM) {
+    startYear = inicioYM.year;
+    startMonth = inicioYM.month;
   } else {
     const d = new Date();
     startYear = d.getFullYear();
@@ -294,21 +339,25 @@ export function generarPeriodosParaContrato(
   const currentYear = hoy.getFullYear();
   const currentMonth = hoy.getMonth() + 1;
 
+  const esContratoVigente =
+    contrato.esVigente !== false &&
+    contrato.estado !== 'FINALIZADO' &&
+    contrato.estado !== 'RESCINDIDO' &&
+    contrato.estado !== 'CANCELADO';
+
   let endYear = currentYear;
-  let endMonth = currentMonth + limiteMesesFuturos;
+  let endMonth = currentMonth + (esContratoVigente ? limiteMesesFuturos : 0);
   while (endMonth > 12) {
     endMonth -= 12;
     endYear += 1;
   }
 
-  // Si el contrato está finalizado y tiene fecha de fin, no generar más allá del mes de fin
-  if (!contrato.esVigente && contrato.fechaFinContrato && !isNaN(Date.parse(contrato.fechaFinContrato))) {
-    const dFin = new Date(contrato.fechaFinContrato);
-    const finYear = dFin.getFullYear();
-    const finMonth = dFin.getMonth() + 1;
-    if (finYear < endYear || (finYear === endYear && finMonth < endMonth)) {
-      endYear = finYear;
-      endMonth = finMonth;
+  // Si hay fechaFinContrato explícita (en histórico o contrato con término definido), acotar hasta ese mes
+  const finYM = extractYearMonth(contrato.fechaFinContrato);
+  if (finYM) {
+    if (!esContratoVigente || finYM.year < endYear || (finYM.year === endYear && finYM.month < endMonth)) {
+      endYear = finYM.year;
+      endMonth = finYM.month;
     }
   }
 
@@ -318,7 +367,6 @@ export function generarPeriodosParaContrato(
   let m = startMonth;
 
   const diaLimite = Math.min(Math.max(contrato.diaLimitePagoMes || 5, 1), 28);
-  const rentaContratada = Number(contrato.rentaMensual) || 0;
 
   while (y < endYear || (y === endYear && m <= endMonth)) {
     const periodoKey = `${y}-${String(m).padStart(2, '0')}`;
@@ -331,7 +379,8 @@ export function generarPeriodosParaContrato(
         habitacionId: existing.habitacionId || contrato.habitacionId,
       });
     } else {
-      // Crear nuevo periodo con los importes contratados
+      // Crear nuevo periodo con el importe vigente para ese mes
+      const rentaPeriodo = rentaVigenteEnPeriodo(contrato, periodoKey);
       const fechaVencimiento = `${y}-${String(m).padStart(2, '0')}-${String(diaLimite).padStart(2, '0')}`;
       const vencimientoDate = new Date(`${fechaVencimiento}T23:59:59`);
       const yaVencido = vencimientoDate < hoy;
@@ -357,7 +406,7 @@ export function generarPeriodosParaContrato(
         periodoMesAnio: periodoKey,
         nombreMes: `${MESES_NOMBRES[m - 1]} ${y}`,
 
-        importePrevisto: rentaContratada,
+        importePrevisto: rentaPeriodo,
         importeRecibido: 0,
         fechaVencimiento,
 
@@ -369,7 +418,7 @@ export function generarPeriodosParaContrato(
             fecha: new Date().toISOString(),
             usuarioNombre: 'Sistema',
             accion: 'Periodo generado según contrato vigente',
-            detalles: `Importe previsto establecido en ${rentaContratada} € según condiciones del contrato`,
+            detalles: `Importe previsto establecido en ${rentaPeriodo} € según condiciones del contrato`,
           },
         ],
       };
@@ -381,6 +430,22 @@ export function generarPeriodosParaContrato(
     if (m > 12) {
       m = 1;
       y++;
+    }
+  }
+
+  // Conservar apuntes reales importados desde RentaSync si su fecha quedó fuera de [inicio, fin]
+  const incluidos = new Set(result.map((r) => r.periodoMesAnio));
+  for (const existing of existingCobros) {
+    if (
+      !incluidos.has(existing.periodoMesAnio) &&
+      existing.estado !== 'ANULADO' &&
+      (existing.observaciones || '').includes('Importado desde RentaSync')
+    ) {
+      result.push({
+        ...existing,
+        habitacionId: existing.habitacionId || contrato.habitacionId,
+      });
+      incluidos.add(existing.periodoMesAnio);
     }
   }
 
@@ -568,11 +633,15 @@ export function calcularResumenCobros(cobros: CobroPeriodo[]) {
   let countIncidencias = 0;
   let countConJustificante = 0;
 
+  let totalPeriodosActivos = 0;
+
   for (const c of cobros) {
+    if (c.estado === 'ANULADO') continue;
+    totalPeriodosActivos++;
     totalPrevisto += c.importePrevisto || 0;
     totalRecibido += c.importeRecibido || 0;
 
-    if (c.estado === 'RECIBIDO' || c.estado === 'VERIFICADO' || (c.estado as any) === 'PAGADO') {
+    if (c.estado === 'RECIBIDO' || c.estado === 'VERIFICADO' || c.estado === 'PAGADO') {
       countCobrados++;
     } else if (c.estado === 'RETRASADO') {
       countRetrasados++;
@@ -605,7 +674,7 @@ export function calcularResumenCobros(cobros: CobroPeriodo[]) {
     countIncidencias,
     countConJustificante,
     porcentajeCobrado,
-    totalPeriodos: cobros.length,
+    totalPeriodos: totalPeriodosActivos,
   };
 }
 
@@ -638,8 +707,8 @@ export function generarResumenFiscalInmueble(
       ? contrato.registroCobros
       : generarPeriodosParaContrato(contrato);
 
-    // Filtrar periodos del año seleccionado
-    const periodosAnio = periodos.filter((p) => p.anio === anio);
+    // Filtrar periodos del año seleccionado excluyendo los anulados
+    const periodosAnio = periodos.filter((p) => p.anio === anio && p.estado !== 'ANULADO');
     if (periodosAnio.length === 0) continue;
 
     let subtotalCobrado = 0;
@@ -648,7 +717,7 @@ export function generarResumenFiscalInmueble(
       totalAnualCobrado += p.importeRecibido || 0;
       subtotalCobrado += p.importeRecibido || 0;
 
-      if (p.estado === 'RECIBIDO' || p.estado === 'VERIFICADO') {
+      if (p.estado === 'RECIBIDO' || p.estado === 'VERIFICADO' || p.estado === 'PAGADO') {
         mesesCobradosCount++;
       } else if (p.estado === 'RETRASADO') {
         totalAnualPendiente += (p.importePrevisto || 0) - (p.importeRecibido || 0);

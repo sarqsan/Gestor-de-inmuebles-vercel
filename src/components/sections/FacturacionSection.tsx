@@ -1,5 +1,6 @@
 import { inmueblesOperativos } from '../../utils/bajaPatrimonialInmueble';
 import React, { useEffect, useMemo, useState } from 'react';
+import { EtiquetaSimulacion } from '../common/EtiquetaSimulacion';
 import {
   Inmueble,
   Propietario,
@@ -27,6 +28,8 @@ import {
   createRegistroFacturacionFirestore,
   saveEnvioVerifactuFirestore,
   saveSerieFacturacionFirestore,
+  scopeDeUsuario,
+  claveScope,
 } from '../../lib/firebase';
 import {
   calcularLinea,
@@ -114,15 +117,17 @@ export const FacturacionSection: React.FC<FacturacionSectionProps> = ({
   const [filtroEjercicio, setFiltroEjercicio] = useState<string>('TODOS');
   const [busqueda, setBusqueda] = useState('');
 
+  const scope = scopeDeUsuario(currentUser);
+  const scopeKey = claveScope(scope);
   useEffect(() => {
     const unsubs = [
-      subscribeFacturas(setFacturas),
-      subscribeRegistrosFacturacion(setRegistros),
-      subscribeEnviosVerifactu(setEnvios),
-      subscribeSeriesFacturacion(setSeries),
+      subscribeFacturas(setFacturas, scope),
+      subscribeRegistrosFacturacion(setRegistros, scope),
+      subscribeEnviosVerifactu(setEnvios, scope),
+      subscribeSeriesFacturacion(setSeries, scope),
     ];
     return () => unsubs.forEach((u) => u());
-  }, []);
+  }, [scopeKey]);
 
   const scoped = useMemo(() => {
     if (!currentUser) return [];
@@ -176,11 +181,13 @@ export const FacturacionSection: React.FC<FacturacionSectionProps> = ({
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div>
-          <h2 className="text-xl font-bold text-slate-800 flex items-center gap-2">
+          <h2 className="text-xl font-bold text-slate-800 flex items-center gap-2 flex-wrap">
             <Receipt className="w-5 h-5 text-blue-600" /> Facturación
+            <EtiquetaSimulacion id="verifactu" compacto />
+            <EtiquetaSimulacion id="b2b" compacto />
           </h2>
           <p className="text-sm text-slate-500 mt-1">
-            Facturas, registro de facturación (huella SHA-256 encadenada) y preparación VERI*FACTU. Sin secretos ni conexión real a la AEAT.
+            Facturas y archivo documental local (huella SHA-256 encadenada). Sin conexión ni envío a Hacienda por decisión del proyecto.
           </p>
         </div>
         <button
@@ -234,7 +241,7 @@ export const FacturacionSection: React.FC<FacturacionSectionProps> = ({
               <th className="px-4 py-3 font-semibold text-right">Base</th>
               <th className="px-4 py-3 font-semibold text-right">Total</th>
               <th className="px-4 py-3 font-semibold">Estado</th>
-              <th className="px-4 py-3 font-semibold">VERI*FACTU</th>
+              <th className="px-4 py-3 font-semibold">Archivo local</th>
             </tr>
           </thead>
           <tbody>
@@ -543,7 +550,7 @@ function FormularioFactura({ inmuebles, propietarios, series, facturas, registro
 
       <label className="flex items-center gap-2 mt-4 text-sm text-slate-700">
         <input type="checkbox" checked={emitir} onChange={(e) => setEmitir(e.target.checked)} />
-        Emitir ahora (genera registro de facturación y preparación VERI*FACTU)
+        Emitir ahora (genera el registro en tu archivo documental local, sin envío a Hacienda)
       </label>
 
       {error && <div className="mt-3 text-rose-600 text-sm font-medium">{error}</div>}
@@ -828,14 +835,14 @@ function DetalleFactura({
         {/* Estado VERI*FACTU */}
         <div className="border border-slate-200 rounded-xl p-4 mb-5">
           <p className="font-semibold text-slate-700 text-sm mb-2 flex items-center gap-1.5">
-            <Send className="w-4 h-4 text-indigo-600" /> Remisión VERI*FACTU
+            <Send className="w-4 h-4 text-indigo-600" /> Registro documental local
           </p>
           {envio ? (
             <div className="text-xs text-slate-600 space-y-1">
               <p>Estado: <b>{envio.estado}</b> · Intentos: {envio.intentos}</p>
               {envio.codigoError && <p>Error: {envio.codigoError}{envio.descripcionError ? ` — ${envio.descripcionError}` : ''}</p>}
               {envio.codigoSeguroVerificacion && <p>CSV: {envio.codigoSeguroVerificacion}</p>}
-              <p className="text-slate-400">Conexión real con AEAT pendiente (certificado/URL oficiales). Sin secretos.</p>
+              <p className="text-slate-400">Modo documental local: sin conexión ni envío a Hacienda (AEAT).</p>
             </div>
           ) : (
             <p className="text-xs text-slate-400">Sin preparación de envío.</p>

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { cabecerasIA } from '../../lib/clienteIA';
 import {
   PolizaSeguro,
   Inmueble,
@@ -275,7 +276,7 @@ export const DetallePolizaModal: React.FC<DetallePolizaModalProps> = ({
       // Llamar a API de análisis documental si existe
       const resp = await fetch('/api/analizar-documento', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await cabecerasIA(),
         body: JSON.stringify({
           documentBase64: base64Data,
           mimeType,

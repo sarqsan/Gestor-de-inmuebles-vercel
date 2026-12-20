@@ -26,6 +26,7 @@ export const MENSAJE_RECUPERACION_GENERICO =
   'No se pudo procesar la solicitud. Inténtalo de nuevo en unos minutos.';
 import { UsuarioApp } from '../types';
 import { mensajeDeErrorUsuario } from '../feedback/mensajes';
+import { PoliticaPrivacidadModal } from './privacidad/PoliticaPrivacidadModal';
 
 interface LoginViewProps {
   onLoginSuccess: (usuario: UsuarioApp) => void;
@@ -54,6 +55,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [showRecuperacion, setShowRecuperacion] = useState(vistaInicial === 'recuperacion');
   const [recuperacionEmail, setRecuperacionEmail] = useState('');
   const [recuperacionEnviada, setRecuperacionEnviada] = useState(false);
+  const [showPrivacidadModal, setShowPrivacidadModal] = useState(false);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -484,11 +486,26 @@ export const LoginView: React.FC<LoginViewProps> = ({
         </div>
 
         {/* Security watermark footer */}
-        <div className="mt-6 text-center text-xs text-slate-500 flex items-center justify-center gap-1.5">
-          <ShieldCheck className="w-4 h-4 text-emerald-400" />
-          <span>Acceso protegido por Firebase Authentication & RBAC</span>
+        <div className="mt-6 text-center text-xs text-slate-500 flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
+          <span className="inline-flex items-center gap-1.5">
+            <ShieldCheck className="w-4 h-4 text-emerald-400" />
+            <span>Acceso protegido por Firebase Authentication</span>
+          </span>
+          <span aria-hidden="true" className="text-slate-700">·</span>
+          <button
+            type="button"
+            onClick={() => setShowPrivacidadModal(true)}
+            className="text-slate-400 hover:text-white underline underline-offset-2 cursor-pointer transition-colors"
+          >
+            Política de privacidad (RGPD)
+          </button>
         </div>
       </div>
+      <PoliticaPrivacidadModal
+        isOpen={showPrivacidadModal}
+        onClose={() => setShowPrivacidadModal(false)}
+        perfil="GENERAL"
+      />
     </div>
   );
 };

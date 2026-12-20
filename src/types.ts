@@ -1,5 +1,11 @@
+import type { DatosResponsableRGPD } from './privacidad/politicaPrivacidad';
+
 export type SectionType =
   | 'dashboard'
+  | 'hub_viviendas'
+  | 'hub_economico'
+  | 'hub_alquiler'
+  | 'hub_operaciones'
   | 'inicio'
   | 'inmuebles'
   | 'propietarios'
@@ -375,6 +381,7 @@ export interface Candidato {
   telefono: string;
   email: string;
   inmuebleId: string;
+  propietarioId?: string;
   inmuebleNombre: string;
   numPersonas: number;
   ingresosNetos: number; // en euros mensuales
@@ -492,6 +499,16 @@ export interface DatosFiscalesInmueble {
   segundoPropietario?: PropietarioFiscal;
 }
 
+export interface ValoracionAnualInmueble {
+  anio: number;
+  valorMercado?: number;
+  precioCompra?: number;
+  gastosCompra?: number;
+  deudaHipoteca?: number;
+  cuotaHipotecaMensual?: number;
+  origen?: string;
+}
+
 export interface Inmueble {
   id: string;
   tokenSolicitud?: string; // Token público de solicitud p.ej. "sol-prop-1"
@@ -531,7 +548,10 @@ export interface Inmueble {
 
   // Preparación patrimonial y financiera (base para siguientes fases)
   valorAdquisicion?: number;
+  gastosCompra?: number; // Notaría, ITP, registro y gestoría de compra
+  porcentajeSuelo?: number; // 0-100, % del valor atribuible al suelo (amortización IRPF)
   valoracionEstimada?: number;
+  valoracionesAnuales?: ValoracionAnualInmueble[]; // Foto histórica por ejercicio
   rentabilidadEstimada?: number;
   fechaAdquisicion?: string;
   notasInternas?: string;
@@ -636,6 +656,7 @@ export interface HistorialInventarioItem {
 export interface ElementoInventario {
   id: string;
   inmuebleId: string;
+  propietarioId?: string;
   nombre: string;
   categoria?: CategoriaInventario | string;
   descripcion?: string;
@@ -725,6 +746,7 @@ export type InvitationStatus =
 export interface VisitSlot {
   id: string; // e.g. "slot-inm-1-1"
   inmuebleId: string;
+  propietarioId?: string;
   habitacionId?: string;
   fecha: string; // YYYY-MM-DD
   horaInicio: string; // e.g. "10:15"
@@ -744,6 +766,7 @@ export interface InvitacionVisita {
   candidateTelefono: string;
   candidateEmail?: string;
   inmuebleId: string;
+  propietarioId?: string;
   habitacionId?: string;
   inmuebleNombre: string;
   inmueblePrecio: number;
@@ -822,6 +845,7 @@ export interface SolicitudDocumentacion {
   candidatoTelefono: string;
   candidatoEmail?: string;
   inmuebleId: string;
+  propietarioId?: string;
   inmuebleNombre: string;
   inmuebleDireccion?: string;
   inmuebleCiudad?: string;
@@ -1141,6 +1165,10 @@ export interface ContratoFormalizacion {
 
   // Condiciones Económicas y Temporales
   rentaMensual: number;
+  /** Historial cronológico de cambios de renta con fecha de vigencia (evita alterar pagos pasados). */
+  historialRentas?: CambioRentaContrato[];
+  /** Motivo de baja o cierre del contrato (se conserva el expediente para AEAT). */
+  motivoBaja?: string;
   fianzaLegalMeses: number; // Por defecto 1 (Art. 36.1 LAU)
   fianzaLegalImporte: number;
   garantiaAdicionalMeses: number; // Máximo 2 según LAU
@@ -1259,6 +1287,57 @@ export interface JustificanteCobro {
   notas?: string;
 }
 
+export interface RegistroJustificanteCobro {
+  id: string;
+  contratoId: string;
+  cobroPeriodoId: string;
+  propietarioId: string;
+  inmuebleId: string;
+  estado: 'SUBIENDO' | 'ERROR_SUBIDA' | 'PENDIENTE_REVISION' | 'ACEPTADO' | 'RECHAZADO';
+  version: number;
+  intento: number;
+  nombreArchivo: string;
+  tipoMime: string;
+  tamanoBytes: number;
+  importeDeclarado: number;
+  fechaPagoDeclarada: string;
+  metodoPagoDeclarado: 'transferencia' | 'domiciliacion' | 'bizum' | 'efectivo' | 'otro';
+  subidoEn: string;
+  actualizadoEn: string;
+  subidoPorUsuarioId: string;
+  revisadoEn?: string;
+  revisadoPorUsuarioId?: string;
+  motivoRevision?: string;
+}
+
+export interface EventoAuditoriaJustificanteCobro {
+  id: string;
+  justificanteId: string;
+  contratoId: string;
+  cobroPeriodoId: string;
+  accion:
+    | 'SUBIDA_INICIADA'
+    | 'REINTENTO_SUBIDA'
+    | 'PRESENTADO'
+    | 'ERROR_SUBIDA'
+    | 'ACEPTADO'
+    | 'RECHAZADO'
+    | 'RECTIFICADO';
+  estadoAnterior?: RegistroJustificanteCobro['estado'];
+  estadoNuevo: RegistroJustificanteCobro['estado'];
+  creadoEn: string;
+  actor: 'INQUILINO' | 'PROPIETARIO' | 'GESTOR';
+  actorUsuarioId: string;
+  motivo?: string;
+  nombreArchivo?: string;
+  tipoMime?: string;
+  tamanoBytes?: number;
+  importeDeclarado?: number;
+  fechaPagoDeclarada?: string;
+  metodoPagoDeclarado?: RegistroJustificanteCobro['metodoPagoDeclarado'];
+  archivoDisponible: boolean;
+}
+
 export interface HistorialCobroItem {
   id: string;
   fecha: string;
@@ -1270,6 +1349,28 @@ export interface HistorialCobroItem {
   estadoNuevo?: EstadoCobroAlquiler;
   importeAnterior?: number;
   importeNuevo?: number;
+}
+
+export interface CambioRentaContrato {
+  id: string;
+  fechaVigencia: string; // YYYY-MM-DD
+  rentaMensual: number;
+  motivo?: string;
+  registradoEn: string;
+  registradoPor?: string;
+}
+
+export interface JustificanteAutoAnalizado {
+  importeExtraido?: number;
+  fechaExtraida?: string;
+  concepto?: string;
+  ordenante?: string;
+  referenciaBancaria?: string;
+  coincideImporte?: boolean;
+  esJustificanteValido?: boolean;
+  resumen?: string;
+  analizadoEn: string;
+  archivoNombre?: string;
 }
 
 export interface CobroPeriodo {
@@ -1306,6 +1407,10 @@ export interface CobroPeriodo {
 
   // Justificante documental (por referencia, sin base64 en BD)
   justificante?: JustificanteCobro;
+  /** True cuando el pago se ha registrado desde un justificante subido por el inquilino y falta comprobarlo en el banco. */
+  pendienteCorroborarBanco?: boolean;
+  /** Resultado del análisis automático del justificante/captura de pago. */
+  justificanteAutoAnalizado?: JustificanteAutoAnalizado;
 
   // Observaciones e incidencias
   observaciones?: string;
@@ -1529,6 +1634,8 @@ export interface Prestamo {
   entidad?: string; // Banco / acreedor
 
   capitalInicial: number; // Principal prestado (EUR)
+  saldoPendienteActual?: number; // Capital vivo declarado para hipotecas ya en curso
+  fechaSaldoPendiente?: string; // YYYY-MM-DD de la foto de saldo pendiente
   tasaInteresAnual: number; // TIN inicial en porcentaje (p.ej. 3,25 para el 3,25%)
   plazoMeses: number;
   fechaInicio: string; // YYYY-MM (primera cuota)
@@ -1687,14 +1794,22 @@ export interface SolicitudSeguroImpago {
   // BLOQUE 5: RESPUESTA DE ASEGURADORA
   fechaRecepcionRespuesta?: string;
   dictamenAseguradora: DictamenAseguradora;
+  asegurable?: boolean | null;
   importeMaximoAsegurable?: number;
   primaAnualCalculada?: number;
+  cuotaMensualSeguro?: number | null;
+  franquiciaAseguradora?: string;
+  fianzaOAvalRequerido?: string;
+  referenciaExpedienteAseguradora?: string;
+  motivoResolucionAseguradora?: string;
   condicionesEstipuladas?: string[];
   documentosSolicitadosExtra?: string[];
   comentariosAseguradora?: string;
   emailRespuestaRaw?: string;
   procesadoConIA: boolean;
   resumenProcesadoIA?: string;
+  origenRespuestaIA?: 'PROVEEDOR' | 'DETERMINISTA';
+  modeloUtilizadoIA?: string;
   
   // BLOQUE 6: DECISIÓN FINAL DEL PROPIETARIO
   decisionFinalPropietario: DecisionFinalPropietarioSeguro;
@@ -1723,11 +1838,20 @@ export interface GmailIntegracionConfig {
 export interface AnalisisRespuestaAseguradoraAI {
   dictamen: DictamenAseguradora;
   dictamenTexto: string;
+  asegurable?: boolean | null;
   importeMaximoAsegurable: number;
+  primaAnual?: number | null;
+  cuotaMensual?: number | null;
+  franquicia?: string;
+  fianzaOAvalRequerido?: string;
+  referenciaExpediente?: string;
+  motivoResolucion?: string;
   condiciones: string[];
   documentosRequeridos: string[];
   resumenEjecutivo: string;
   requiereAtencionPropietario: boolean;
+  origenRespuesta?: 'PROVEEDOR' | 'DETERMINISTA';
+  modeloUtilizado?: string;
 }
 
 // ==========================================
@@ -1784,6 +1908,20 @@ export interface UsuarioApp {
   updatedAt: string;
   lastLoginAt?: string;
   creadoPor?: string;
+  /** Consentimiento RGPD unificado (versión y fecha de aceptación). */
+  privacidadAceptada?: boolean;
+  privacidadVersion?: string;
+  privacidadAceptadaEn?: string;
+  /** Solicitud de supresión/baja RGPD presentada por el titular de la cuenta. */
+  solicitudBorradoRGPD?: SolicitudBorradoRGPD;
+}
+
+export interface SolicitudBorradoRGPD {
+  estado: 'PENDIENTE' | 'ATENDIDA' | 'CANCELADA';
+  solicitadaEn: string;
+  motivo?: string;
+  atendidaEn?: string;
+  notasAdmin?: string;
 }
 
 export type TipoProfesional = 'EMPRESA' | 'AUTONOMO' | 'PARTICULAR' | 'PROFESIONAL_INDIVIDUAL' | 'OTRO';
@@ -2051,6 +2189,10 @@ export interface ModulosConfig {
   incidencias: boolean;
   // BLOQUE B (integración canónica 2026-09-20)
   tesoreria: boolean;
+  // Datos reales del responsable del tratamiento (RGPD), editables por admin master
+  datosResponsableRGPD?: DatosResponsableRGPD;
+  // Interruptor temporal para habilitar el asistente de migración RentaSync a cuentas PROPIETARIO
+  permitirMigracionRentasync?: boolean;
 }
 
 export const DEFAULT_MODULOS_CONFIG: ModulosConfig = {
@@ -2067,6 +2209,7 @@ export const DEFAULT_MODULOS_CONFIG: ModulosConfig = {
   patrimonio: false,
   incidencias: false,
   tesoreria: true,
+  permitirMigracionRentasync: true,
 };
 
 
@@ -2145,6 +2288,8 @@ export interface DatosCatastrales {
   superficieCatastralConstruida?: number; // m² construidos catastrales
   anioConstruccion?: number;
   valorCatastral?: number;
+  valorSuelo?: number; // Valor catastral del suelo (extraído del recibo de IBI)
+  valorConstruccion?: number; // Valor catastral de la construcción (extraído del recibo de IBI)
   usoCatastral?: string; // p. ej. "V: Vivienda"
   planta?: string;
   direccionCatastral?: string; // Domicilio normalizado (ldt) por la OVC

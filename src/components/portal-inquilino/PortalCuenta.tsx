@@ -1,14 +1,23 @@
-/** BLOQUE E — Mi cuenta (datos de acceso + cierre de sesión). */
+/** BLOQUE E — Mi cuenta (datos de acceso + derechos RGPD + cierre de sesión). */
 import React from 'react';
 import { LogOut } from 'lucide-react';
-import type { UsuarioApp } from '../../types';
+import type { SolicitudBorradoRGPD, UsuarioApp } from '../../types';
+import type { ExtrasExportacionRGPD } from '../../privacidad/retencionRGPD';
+import { DerechosPrivacidadCard } from '../privacidad/DerechosPrivacidadCard';
 
 interface Props {
   usuario: UsuarioApp;
   onLogout: () => void;
+  extrasExportacion?: ExtrasExportacionRGPD;
+  onSolicitudRGPDActualizada?: (solicitud: SolicitudBorradoRGPD) => void;
 }
 
-export const PortalCuenta: React.FC<Props> = ({ usuario, onLogout }) => {
+export const PortalCuenta: React.FC<Props> = ({
+  usuario,
+  onLogout,
+  extrasExportacion,
+  onSolicitudRGPDActualizada,
+}) => {
   return (
     <div className="space-y-3">
       <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
@@ -39,6 +48,14 @@ export const PortalCuenta: React.FC<Props> = ({ usuario, onLogout }) => {
           </div>
         </div>
       </section>
+
+      <DerechosPrivacidadCard
+        usuario={usuario}
+        perfil="INQUILINO"
+        extrasExportacion={extrasExportacion}
+        onSolicitudActualizada={onSolicitudRGPDActualizada}
+        compacto
+      />
 
       <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
         <p className="text-xs text-slate-600 leading-relaxed">

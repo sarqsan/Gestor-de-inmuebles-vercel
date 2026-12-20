@@ -20,6 +20,8 @@ import type {
   UsuarioApp,
 } from '../../types';
 import { MiniaturaEvidencia } from './MiniaturaEvidencia';
+import { AsistenteIncidenciaAsistida } from './AsistenteIncidenciaAsistida';
+import type { ContextoContractualMinimoIA } from '../../lib/clienteAsistenteIncidencias';
 import { mensajeDeErrorUsuario } from '../../feedback/mensajes';
 import { useDialogoAccesible } from '../../accesibilidad/dialogo';
 
@@ -50,8 +52,42 @@ export const PortalIncidencias: React.FC<Props> = ({ usuario, contrato, inmueble
 
   const vms = useMemo(() => incidencias.map(sanearIncidenciaParaInquilino), [incidencias]);
 
+  // Lista blanca no sensible del contrato para el asistente orientativo de incidencias.
+  const contratoContexto: ContextoContractualMinimoIA = useMemo(() => ({
+    estado: contrato.estado,
+    modalidadAlquiler: contrato.modalidadAlquiler === 'habitaciones' ? 'habitaciones' : 'completo',
+    fechaInicioContrato: contrato.fechaInicioContrato,
+    fechaFinContrato: contrato.fechaFinContrato,
+    esVigente: contrato.esVigente !== false,
+    suministrosCargo: contrato.suministrosCargo === 'arrendatario' ? 'arrendatario' : 'arrendador',
+    gastosComunidadCargo: contrato.gastosComunidadCargo === 'arrendatario' ? 'arrendatario' : 'arrendador',
+    ibiCargo: contrato.ibiCargo === 'arrendatario' ? 'arrendatario' : 'arrendador',
+    incluyeMueblesInventario: contrato.incluyeMueblesInventario === true,
+    inventarioDetalle: contrato.inventarioDetalle,
+    permitirMascotas: contrato.permitirMascotas === true,
+    clausulaMascotasDetalle: contrato.clausulaMascotasDetalle,
+    permitirSubarriendo: contrato.permitirSubarriendo === true,
+    clausulaDesistimientoAnticipado: contrato.clausulaDesistimientoAnticipado === true,
+    clausulasPersonalizadas: Array.isArray(contrato.clausulasPersonalizadas)
+      ? contrato.clausulasPersonalizadas.slice(0, 15).map((c) => ({ titulo: c.titulo, contenido: c.contenido }))
+      : [],
+  }), [contrato]);
+
   return (
     <div className="space-y-3">
+      <div className="bg-white rounded-2xl border border-indigo-100 p-3.5 shadow-sm flex flex-col gap-2">
+        <div>
+          <p className="text-xs font-extrabold text-slate-900">¿Te ha surgido una avería?</p>
+          <p className="text-[11px] text-slate-500">
+            El asistente con IA te orienta sobre medidas de seguridad y tu contrato antes de notificarla.
+          </p>
+        </div>
+        <AsistenteIncidenciaAsistida
+          contratoId={contrato.id}
+          contratoContexto={contratoContexto}
+        />
+      </div>
+
       {vms.length === 0 && (
         <div className="text-center py-10">
           <Wrench className="w-10 h-10 text-slate-300 mx-auto" />
@@ -131,6 +167,17 @@ export const PortalIncidencias: React.FC<Props> = ({ usuario, contrato, inmueble
                   </div>
                 </div>
               )}
+
+              <div className="pt-1">
+                <AsistenteIncidenciaAsistida
+                  contratoId={contrato.id}
+                  incidenciaId={vm.id}
+                  descripcionInicial={`${vm.titulo}. ${vm.descripcion}`}
+                  categoriaInicial={vm.categoria}
+                  contratoContexto={contratoContexto}
+                  fotografias={vm.fotografias.length}
+                />
+              </div>
             </div>
           )}
         </article>

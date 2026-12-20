@@ -322,26 +322,38 @@ describe('D2 · D — Financiaciones', () => {
 // ---------------------------------------------------------------------------
 describe('D2 · E — Inventario, habitaciones e historial', () => {
   const COLS = ['inventario_inmuebles', 'inventario_historial', 'habitaciones_inmueble'] as const;
-  it('E1 · el titular lista lo suyo (con pid o por inmuebleId); lo ajeno no', () => {
+  const INV_HUERFANO = { id: 'inv_huerfano', inmuebleId: 'inm_inexistente', nombre: 'X', categoria: 'Mueble', estado: 'OK' };
+  it('E1 · el titular lista/lee lo suyo (con pid o por inmuebleId del inmueble propio); lo ajeno no', () => {
     for (const col of COLS) {
-      expect(op(col, 'list', 'propA', INV_SIN_PID)).toBe(false); // sin pid ni membresía explícita
+      expect(op(col, 'list', 'propA', INV_SIN_PID)).toBe(true); // deriva titularidad desde inmuebles/inm_A
+      expect(op(col, 'get', 'propA', INV_SIN_PID)).toBe(true);
       expect(op(col, 'list', 'propA', INV_PID)).toBe(true);
       expect(op(col, 'list', 'propA', INV_B)).toBe(false);
+      expect(op(col, 'list', 'propA', INV_HUERFANO)).toBe(false);
       expect(op(col, 'get', 'propA', INV_PID)).toBe(true);
       expect(op(col, 'get', 'propA', INV_B)).toBe(false);
     }
   });
-  it('E2 · cross-cartera por ID conocido: denegado (cierre del list global)', () => {
+  it('E2 · cross-cartera, inquilino, profesional sin asignación y anónimo: denegados', () => {
     for (const col of COLS) {
       expect(op(col, 'list', 'propB', INV_PID)).toBe(false);
+      expect(op(col, 'list', 'propB', INV_SIN_PID)).toBe(false);
       expect(op(col, 'get', 'propB', INV_PID)).toBe(false);
+      expect(op(col, 'list', 'inq', INV_SIN_PID)).toBe(false);
+      expect(op(col, 'list', 'prof', INV_SIN_PID)).toBe(false);
+      expect(op(col, 'list', 'anon', INV_SIN_PID)).toBe(false);
     }
   });
-  it('E3 · escritura intacta: titular e inmuebleIds; ajenos fuera', () => {
+  it('E3 · escritura intacta: titular (con o sin pid) escribe en su inmueble; ajenos y L fuera', () => {
     expect(op('inventario_inmuebles', 'create', 'propA', null, { ...INV_PID, id: 'n' }, 'n')).toBe(true);
+    expect(op('inventario_inmuebles', 'create', 'propA', null, { ...INV_SIN_PID, id: 'n2' }, 'n2')).toBe(true);
     expect(op('inventario_inmuebles', 'create', 'propB', null, { ...INV_PID, id: 'n' }, 'n')).toBe(false);
+    expect(op('inventario_inmuebles', 'create', 'propB', null, { ...INV_SIN_PID, id: 'n3' }, 'n3')).toBe(false);
+    expect(op('inventario_inmuebles', 'create', 'gestorL', null, { ...INV_SIN_PID, id: 'n4' }, 'n4')).toBe(false);
+    expect(op('inventario_historial', 'create', 'propA', null, { id: 'h1', inmuebleId: 'inm_A', accion: 'ALTA' }, 'h1')).toBe(true);
     expect(op('inventario_historial', 'update', 'propA', INV_PID, { ...INV_PID })).toBe(false); // append-only
     expect(op('habitaciones_inmueble', 'delete', 'propA', INV_PID)).toBe(true);
+    expect(op('habitaciones_inmueble', 'delete', 'propA', INV_SIN_PID)).toBe(true);
     expect(op('habitaciones_inmueble', 'delete', 'propB', INV_PID)).toBe(false);
   });
 });

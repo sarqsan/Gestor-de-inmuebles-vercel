@@ -20,6 +20,11 @@ import { getEnlaceById } from '../../lib/suministrosFirestore';
 import { registerWithInvitationLink } from '../../lib/authService';
 import { validarEnlaceRegistroInquilino } from '../../inquilino/portalEngine';
 import { mensajeDeErrorUsuario } from '../../feedback/mensajes';
+import { CheckboxPrivacidadRGPD } from '../privacidad/PoliticaPrivacidadModal';
+import {
+  aplicarAceptacionPrivacidadUsuario,
+  guardarAceptacionPrivacidadUsuario,
+} from '../../lib/privacidadFirestore';
 
 interface Props {
   enlaceId: string;
@@ -40,6 +45,7 @@ export const RegistroInquilinoView: React.FC<Props> = ({ enlaceId, onComplete, o
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState('');
   const [usuarioCreado, setUsuarioCreado] = useState<UsuarioApp | null>(null);
+  const [aceptaPrivacidad, setAceptaPrivacidad] = useState(false);
 
   useEffect(() => {
     let vivo = true;
@@ -79,6 +85,10 @@ export const RegistroInquilinoView: React.FC<Props> = ({ enlaceId, onComplete, o
       setError('La contraseña debe tener al menos 6 caracteres.');
       return;
     }
+    if (!aceptaPrivacidad) {
+      setError('Debes aceptar la política de privacidad para crear tu cuenta.');
+      return;
+    }
     setGuardando(true);
     setError('');
     try {
@@ -90,7 +100,14 @@ export const RegistroInquilinoView: React.FC<Props> = ({ enlaceId, onComplete, o
         apellidos: apellidos.trim() || undefined,
         telefono: telefono.trim() || undefined,
       });
-      setUsuarioCreado(usuarioApp);
+      let usuarioFinal = usuarioApp;
+      try {
+        const reg = await guardarAceptacionPrivacidadUsuario(usuarioApp.id);
+        usuarioFinal = aplicarAceptacionPrivacidadUsuario(usuarioApp, reg);
+      } catch {
+        // Si falla el guardado inmediato, el modal obligatorio de primer acceso lo volverá a registrar.
+      }
+      setUsuarioCreado(usuarioFinal);
     } catch (err: unknown) {
       setError(mensajeDeErrorUsuario(err, 'No se ha podido completar el registro.'));
     } finally {
@@ -226,6 +243,12 @@ export const RegistroInquilinoView: React.FC<Props> = ({ enlaceId, onComplete, o
               />
             </div>
           </div>
+          <CheckboxPrivacidadRGPD
+            id="rgpd-registro-inquilino"
+            checked={aceptaPrivacidad}
+            onChange={setAceptaPrivacidad}
+            perfil="INQUILINO"
+          />
           <button
             type="submit"
             disabled={guardando}

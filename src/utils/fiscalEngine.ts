@@ -34,12 +34,22 @@ export interface PeriodoOcupacion {
   inquilinoId: string;
   inquilinoNombre: string;
   inquilinoDni?: string;
+  tieneCotitular?: boolean;
+  cotitularNombre?: string;
+  cotitularDni?: string;
+  modalidadAlquiler?: 'completo' | 'habitaciones';
+  modalidadContractual?: string;
+  habitacionIdentificador?: string;
+  esVigente?: boolean;
+  estadoContrato?: string;
+  motivoBaja?: string;
   fechaInicio: string;
   fechaFin?: string;
   diasAlquiladosEjercicio: number;
   rentaMensual: number;
   ingresosPrevistosEjercicio: number;
   ingresosCobradosEjercicio: number;
+  numCobrosEfectivos?: number;
 }
 
 export interface IngresosEjercicio {
@@ -113,6 +123,7 @@ export interface ResumenFiscalAnual {
   numContratos: number;
   numInquilinos: number;
   diasAlquilados: number;
+  diasAlquiladosUnicos?: number;
   diasSinAlquilar: number;
   periodosAlquilados: { inicio: string; fin: string; inquilino: string }[];
   periodosSinAlquiler: { inicio: string; fin: string; dias: number }[];
@@ -198,6 +209,54 @@ export function calcularDiasOcupacionEjercicio(
 
   if (inicioEfectivo > finEfectivo) return 0;
   return diasEntre(inicioEfectivo, finEfectivo);
+}
+
+/**
+ * Calcula los días únicos en los que el inmueble ha tenido al menos un contrato activo
+ * dentro del ejercicio fiscal (evita exceder 365/366 cuando hay solape o alquiler por habitaciones).
+ */
+export function calcularDiasUnicosAlquiladosEjercicio(
+  contratosEjercicio: ContratoFormalizacion[],
+  ejercicio: number
+): number {
+  const inicioEj = new Date(ejercicio, 0, 1);
+  const finEj = new Date(ejercicio, 11, 31, 23, 59, 59);
+  const intervalos: { start: number; end: number }[] = [];
+
+  for (const c of contratosEjercicio) {
+    const inicioC = parseDateSafe(c.fechaInicioContrato);
+    if (!inicioC) continue;
+    const finC = c.fechaFinContrato ? parseDateSafe(c.fechaFinContrato) : finEj;
+    const s = inicioC > inicioEj ? inicioC : inicioEj;
+    const e = finC && finC < finEj ? finC : finEj;
+    if (s <= e) {
+      const sDay = new Date(s.getFullYear(), s.getMonth(), s.getDate()).getTime();
+      const eDay = new Date(e.getFullYear(), e.getMonth(), e.getDate()).getTime();
+      intervalos.push({ start: sDay, end: eDay });
+    }
+  }
+
+  if (intervalos.length === 0) return 0;
+  intervalos.sort((a, b) => a.start - b.start);
+
+  const dayMs = 24 * 60 * 60 * 1000;
+  let totalDias = 0;
+  let curStart = intervalos[0].start;
+  let curEnd = intervalos[0].end;
+
+  for (let i = 1; i < intervalos.length; i++) {
+    const iv = intervalos[i];
+    if (iv.start <= curEnd + dayMs) {
+      if (iv.end > curEnd) curEnd = iv.end;
+    } else {
+      totalDias += Math.round((curEnd - curStart) / dayMs) + 1;
+      curStart = iv.start;
+      curEnd = iv.end;
+    }
+  }
+  totalDias += Math.round((curEnd - curStart) / dayMs) + 1;
+  const maxDias = ejercicio % 4 === 0 ? 366 : 365;
+  return Math.min(maxDias, Math.max(0, totalDias));
 }
 
 /**
@@ -514,13 +573,13 @@ export function generarResumenFiscalAnual(
   const contratosInmueble = contratos.filter((c) => c.inmuebleId === inmuebleId);
   const contratosEjercicio = contratosInmueble.filter((c) => {
     const inicio = parseDateSafe(c.fechaInicioContrato);
-    if (!inicio) return false;
+    const tieneCobrosEnEj = (c.registroCobros || []).some(
+      (cb) => cb.anio === ejercicio && cb.estado !== 'ANULADO'
+    );
+    if (!inicio) return tieneCobrosEnEj;
     const fin = c.fechaFinContrato ? parseDateSafe(c.fechaFinContrato) : null;
-    // Si contrato empieza después del ejercicio, no aplica
-    if (inicio.getFullYear() > ejercicio) return false;
-    // Si termina antes del ejercicio, no aplica
-    if (fin && fin.getFullYear() < ejercicio) return false;
-    // Si no tiene fin y empezó antes o durante ejercicio, aplica
+    if (inicio.getFullYear() > ejercicio) return tieneCobrosEnEj;
+    if (fin && fin.getFullYear() < ejercicio) return tieneCobrosEnEj;
     return true;
   });
 
@@ -532,23 +591,52 @@ export function generarResumenFiscalAnual(
   const gastosInmueble = gastos.filter((g) => g.inmuebleId === inmuebleId);
   const gastosEj = calcularGastosEjercicio(gastosInmueble, ejercicio);
 
-  // Periodos ocupación / sucesión inquilinos
-  const periodosOcupacion: PeriodoOcupacion[] = contratosEjercicio.map((c) => {
+  // Periodos ocupación / sucesión inquilinos (ordenados cronológicamente)
+  const contratosOrdenados = [...contratosEjercicio].sort((a, b) =>
+    (a.fechaInicioContrato || '').localeCompare(b.fechaInicioContrato || '')
+  );
+  const periodosOcupacion: PeriodoOcupacion[] = contratosOrdenados.map((c) => {
     const dias = calcularDiasOcupacionEjercicio(c, ejercicio);
     const cobrosContratoEj = ingresos.cobros.filter((cb) => cb.contratoId === c.id);
-    const previsto = cobrosContratoEj.reduce((sum, cb) => sum + (cb.importePrevisto || 0), 0);
-    const cobrado = cobrosContratoEj.reduce((sum, cb) => sum + (cb.importeRecibido || 0), 0);
+    const previsto = cobrosContratoEj.reduce(
+      (sum, cb) => sum + (cb.estado === 'ANULADO' ? 0 : cb.importePrevisto || 0),
+      0
+    );
+    let numCobrosEfectivos = 0;
+    const cobrado = cobrosContratoEj.reduce((sum, cb) => {
+      const cuentaComoCobrado =
+        cb.estado === 'PAGADO' ||
+        cb.estado === 'RECIBIDO' ||
+        cb.estado === 'VERIFICADO' ||
+        cb.estado === 'PAGADO_PARCIAL' ||
+        (cb.estado === 'INCIDENCIA' && (cb.importeRecibido || 0) > 0);
+      if (cuentaComoCobrado) {
+        numCobrosEfectivos++;
+        return sum + (cb.importeRecibido || 0);
+      }
+      return sum;
+    }, 0);
     return {
       contratoId: c.id,
       inquilinoId: c.candidatoId,
       inquilinoNombre: c.candidatoNombre,
       inquilinoDni: c.candidatoDni,
+      tieneCotitular: c.tieneCotitular,
+      cotitularNombre: c.cotitularNombre,
+      cotitularDni: c.cotitularDni,
+      modalidadAlquiler: c.modalidadAlquiler,
+      modalidadContractual: c.modalidadContractual,
+      habitacionIdentificador: c.habitacionIdentificador,
+      esVigente: c.esVigente,
+      estadoContrato: c.estado,
+      motivoBaja: c.motivoBaja || c.finalizacion?.motivo,
       fechaInicio: c.fechaInicioContrato,
-      fechaFin: c.fechaFinContrato,
+      fechaFin: c.fechaFinContrato || c.finalizacion?.fechaEfectiva,
       diasAlquiladosEjercicio: dias,
       rentaMensual: c.rentaMensual,
       ingresosPrevistosEjercicio: previsto,
       ingresosCobradosEjercicio: cobrado,
+      numCobrosEfectivos,
     };
   });
 
@@ -557,6 +645,7 @@ export function generarResumenFiscalAnual(
   const numInquilinos = inquilinosUnicos.size;
 
   const diasAlquilados = periodosOcupacion.reduce((sum, p) => sum + p.diasAlquiladosEjercicio, 0);
+  const diasAlquiladosUnicos = calcularDiasUnicosAlquiladosEjercicio(contratosEjercicio, ejercicio);
   const diasTotalesEjercicio = ejercicio % 4 === 0 ? 366 : 365; // simplificado
   const diasSinAlquilar = Math.max(0, diasTotalesEjercicio - diasAlquilados);
 
@@ -590,6 +679,7 @@ export function generarResumenFiscalAnual(
     numContratos,
     numInquilinos,
     diasAlquilados,
+    diasAlquiladosUnicos,
     diasSinAlquilar,
     periodosAlquilados,
     periodosSinAlquiler,
@@ -748,3 +838,376 @@ export function validarConsistenciaFiscal(resumen: ResumenFiscalAnual): {
 
   return { valido: errores.length === 0, errores, advertencias };
 }
+
+// =====================
+// GUÍA MODELO 100 (AEAT RENTA WEB — DERIVADA)
+// =====================
+
+export interface CasillaModelo100 {
+  codigo: string;
+  apartado: 'IDENTIFICACION' | 'INGRESOS' | 'GASTOS' | 'RESULTADO';
+  concepto: string;
+  valor: string;
+  valorTotal100?: string;
+  copiar: string;
+  nota: string;
+  destacado: boolean;
+}
+
+export interface GuiaModelo100Result {
+  refCatastral: string;
+  baseCatastral?: number;
+  baseConstruccionGuardada?: number;
+  baseConstruccionAplicada: number;
+  porcentajeTitularidad: number;
+  esCopropiedad: boolean;
+  esAlquilerHabitaciones: boolean;
+  esAlquilerMixto: boolean;
+  reduccionAplicadaPct: number;
+  diasEjercicio: number;
+  diasAlquilados: number;
+  diasDisposicion: number;
+  amortizacion0117: number;
+  excesoInteresesReparacion: number;
+  limiteInteresesReparacion: number;
+  rendimientoReducido0135: number;
+  ingresos0102: number;
+  gastos0122: number;
+  rendimientoPrevio0124: number;
+  reduccion0128: number;
+  casillas: CasillaModelo100[];
+}
+
+export function calcularGuiaModelo100(params: {
+  resumen: ResumenFiscalAnual;
+  inmueble?: Inmueble | null;
+  valorConstruccionManual?: number;
+  porcentajeReduccion?: number;
+  porcentajeTitularidad?: number;
+}): GuiaModelo100Result {
+  const {
+    resumen,
+    inmueble = null,
+    valorConstruccionManual = 0,
+    porcentajeReduccion = 50,
+    porcentajeTitularidad: pctRaw = 100,
+  } = params;
+
+  const porcentajeTitularidad = Number.isFinite(pctRaw)
+    ? Math.min(100, Math.max(0.01, Math.round(pctRaw * 100) / 100))
+    : 100;
+  const factor = porcentajeTitularidad / 100;
+  const redondear = (n: number) => Math.round(n * 100) / 100;
+  const formatoEuroPlano = (n: number) => n.toFixed(2).replace('.', ',');
+
+  const gastosDeducibles = resumen.gastos.gastos.filter((g) => esGastoDeducible(g));
+
+  let intereses100 = 0;
+  let reparacion100 = 0;
+  let tributos100 = 0;
+  let suministros100 = 0;
+  let seguros100 = 0;
+  let otros100 = 0;
+
+  for (const g of gastosDeducibles) {
+    const cat = g.categoria;
+    if (cat === 'CUOTA_HIPOTECARIA') {
+      if (typeof g.intereses === 'number' && g.intereses > 0) intereses100 += g.intereses;
+    } else if (cat === 'INTERESES_PRESTAMO' || cat === 'OTRO_FINANCIACION') {
+      intereses100 += typeof g.intereses === 'number' && g.intereses > 0 ? g.intereses : g.importe;
+    } else if (
+      cat === 'MANTENIMIENTO' ||
+      cat === 'REPARACION' ||
+      cat === 'MANTENIMIENTO_REPARACION' ||
+      cat === 'REFORMAS'
+    ) {
+      reparacion100 += g.importe;
+    } else if (cat === 'IBI' || cat === 'IMPUESTOS_TASAS') {
+      tributos100 += g.importe;
+    } else if (cat === 'SUMINISTROS') {
+      suministros100 += g.importe;
+    } else if (cat === 'SEGURO_HOGAR' || cat === 'SEGUROS') {
+      seguros100 += g.importe;
+    } else {
+      otros100 += g.importe;
+    }
+  }
+
+  const refCatastral =
+    inmueble?.referenciaCatastral ||
+    inmueble?.datosCatastrales?.referenciaCatastral ||
+    inmueble?.datosFiscales?.referenciaCatastral ||
+    '';
+
+  const diasEjercicio = resumen.ejercicio % 4 === 0 ? 366 : 365;
+  const diasAlquilados =
+    typeof resumen.diasAlquiladosUnicos === 'number'
+      ? Math.min(diasEjercicio, resumen.diasAlquiladosUnicos)
+      : Math.min(diasEjercicio, resumen.diasAlquilados);
+  const diasDisposicion = Math.max(0, diasEjercicio - diasAlquilados);
+
+  const baseCatastral = inmueble?.datosCatastrales?.valorCatastral;
+  const baseConstruccionGuardada = inmueble?.datosCatastrales?.valorConstruccion;
+  const baseAdqSinSuelo =
+    typeof inmueble?.valorAdquisicion === 'number' &&
+    inmueble.valorAdquisicion > 0 &&
+    typeof inmueble.porcentajeSuelo === 'number'
+      ? ((inmueble.valorAdquisicion + (inmueble.gastosCompra || 0)) *
+          Math.max(0, 100 - inmueble.porcentajeSuelo)) /
+        100
+      : 0;
+
+  const baseConstruccionAplicada =
+    Number.isFinite(valorConstruccionManual) && valorConstruccionManual > 0
+      ? valorConstruccionManual
+      : Math.max(
+          typeof baseConstruccionGuardada === 'number' && baseConstruccionGuardada > 0
+            ? baseConstruccionGuardada
+            : 0,
+          baseAdqSinSuelo
+        );
+
+  const amortizacion100 =
+    baseConstruccionAplicada > 0
+      ? redondear((baseConstruccionAplicada * 0.03 * diasAlquilados) / diasEjercicio)
+      : 0;
+
+  const contratosEj = resumen.contratos || [];
+  const esContratoHabitacion = (c: ContratoFormalizacion) =>
+    c.modalidadAlquiler === 'habitaciones' || c.modalidadContractual === 'HABITACION';
+  const numContratosHabitacion = contratosEj.filter(esContratoHabitacion).length;
+  const esAlquilerHabitaciones =
+    inmueble?.modalidadAlquiler === 'habitaciones' ||
+    (contratosEj.length > 0 && numContratosHabitacion === contratosEj.length);
+  const esAlquilerMixto =
+    !esAlquilerHabitaciones && numContratosHabitacion > 0 && numContratosHabitacion < contratosEj.length;
+  const reduccionAplicadaPct = esAlquilerHabitaciones ? 0 : porcentajeReduccion;
+
+  const ingresos100 = redondear(resumen.ingresos.totalCobrado);
+
+  // Escalado por % de titularidad del declarante
+  const ingresos0102 = redondear(ingresos100 * factor);
+  const intereses0105 = redondear(intereses100 * factor);
+  const reparacion0106 = redondear(reparacion100 * factor);
+  const tributos0109 = redondear(tributos100 * factor);
+  const suministros0112 = redondear(suministros100 * factor);
+  const seguros0114 = redondear(seguros100 * factor);
+  const otros0115 = redondear(otros100 * factor);
+  const amortizacion0117 = redondear(amortizacion100 * factor);
+
+  const sumaGastos = redondear(
+    intereses0105 +
+      reparacion0106 +
+      tributos0109 +
+      suministros0112 +
+      seguros0114 +
+      otros0115 +
+      amortizacion0117
+  );
+  const sumaGastos100 = redondear(
+    intereses100 +
+      reparacion100 +
+      tributos100 +
+      suministros100 +
+      seguros100 +
+      otros100 +
+      amortizacion100
+  );
+
+  const limiteInteresesReparacion = Math.min(redondear(intereses0105 + reparacion0106), ingresos0102);
+  const excesoInteresesReparacion = Math.max(
+    0,
+    redondear(intereses0105 + reparacion0106 - ingresos0102)
+  );
+  const rendimientoPrevio0124 = redondear(ingresos0102 - sumaGastos);
+  const reduccion0128 =
+    rendimientoPrevio0124 > 0 ? redondear((rendimientoPrevio0124 * reduccionAplicadaPct) / 100) : 0;
+  const rendimientoReducido0135 = redondear(rendimientoPrevio0124 - reduccion0128);
+
+  const esCopropiedad =
+    Boolean(inmueble?.datosFiscales?.tieneSegundoPropietario) ||
+    Boolean(inmueble?.propietarioSecundarioId) ||
+    (inmueble?.titularesIds?.length || 0) > 1 ||
+    porcentajeTitularidad < 100;
+
+  const conRef100 = (val100: number) =>
+    porcentajeTitularidad < 100 ? `${formatoEuroPlano(redondear(val100))} € (100%)` : undefined;
+
+  return {
+    refCatastral,
+    baseCatastral,
+    baseConstruccionGuardada,
+    baseConstruccionAplicada,
+    porcentajeTitularidad,
+    esCopropiedad,
+    esAlquilerHabitaciones,
+    esAlquilerMixto,
+    reduccionAplicadaPct,
+    diasEjercicio,
+    diasAlquilados,
+    diasDisposicion,
+    amortizacion0117,
+    excesoInteresesReparacion,
+    limiteInteresesReparacion,
+    rendimientoReducido0135,
+    ingresos0102,
+    gastos0122: sumaGastos,
+    rendimientoPrevio0124,
+    reduccion0128,
+    casillas: [
+      {
+        codigo: '0063',
+        apartado: 'IDENTIFICACION',
+        concepto: 'Referencia catastral del inmueble',
+        valor: refCatastral || 'Pendiente de completar',
+        copiar: refCatastral,
+        nota: refCatastral
+          ? 'Tomada de la ficha del inmueble.'
+          : 'Añádela en la ficha del inmueble o cópiala del recibo del IBI.',
+        destacado: false,
+      },
+      {
+        codigo: '0075',
+        apartado: 'IDENTIFICACION',
+        concepto: 'Número de días arrendado en el ejercicio',
+        valor: `${diasAlquilados}`,
+        copiar: String(diasAlquilados),
+        nota: `Sobre ${diasEjercicio} días de ${resumen.ejercicio}. ${
+          diasDisposicion > 0
+            ? `Quedan ${diasDisposicion} días a disposición de sus titulares (imputación de rentas en Renta Web).`
+            : 'Inmueble alquilado todo el año (0 días vacíos).'
+        }`,
+        destacado: false,
+      },
+      {
+        codigo: '0102',
+        apartado: 'INGRESOS',
+        concepto: 'Ingresos íntegros percibidos',
+        valor: `${formatoEuroPlano(ingresos0102)} €`,
+        valorTotal100: conRef100(ingresos100),
+        copiar: formatoEuroPlano(ingresos0102),
+        nota: `Suma de ${resumen.ingresos.countCobrados} cobro(s) abonados en ${resumen.ejercicio}${
+          porcentajeTitularidad < 100 ? ` · aplicado tu ${porcentajeTitularidad}% de titularidad` : ''
+        }.`,
+        destacado: true,
+      },
+      {
+        codigo: '0105',
+        apartado: 'GASTOS',
+        concepto: 'Intereses y gastos de financiación',
+        valor: `${formatoEuroPlano(intereses0105)} €`,
+        valorTotal100: conRef100(intereses100),
+        copiar: formatoEuroPlano(intereses0105),
+        nota: 'Solo intereses de préstamos/hipoteca. El capital amortizado NO es deducible.',
+        destacado: false,
+      },
+      {
+        codigo: '0106',
+        apartado: 'GASTOS',
+        concepto: 'Gastos de reparación y conservación',
+        valor: `${formatoEuroPlano(reparacion0106)} €`,
+        valorTotal100: conRef100(reparacion100),
+        copiar: formatoEuroPlano(reparacion0106),
+        nota: 'Mantenimiento, averías y reparaciones. Junto con 0105 tiene como límite la casilla 0102 (exceso arrastrable 4 años).',
+        destacado: false,
+      },
+      {
+        codigo: '0109',
+        apartado: 'GASTOS',
+        concepto: 'Tributos y recargos no estatales (IBI, basuras…)',
+        valor: `${formatoEuroPlano(tributos0109)} €`,
+        valorTotal100: conRef100(tributos100),
+        copiar: formatoEuroPlano(tributos0109),
+        nota: 'IBI, tasa de basuras y otros impuestos/tasas abonados por el propietario.',
+        destacado: false,
+      },
+      {
+        codigo: '0112',
+        apartado: 'GASTOS',
+        concepto: 'Servicios y suministros pagados por el arrendador',
+        valor: `${formatoEuroPlano(suministros0112)} €`,
+        valorTotal100: conRef100(suministros100),
+        copiar: formatoEuroPlano(suministros0112),
+        nota: 'Agua, luz, gas o internet pagados por el propietario sin repercutir.',
+        destacado: false,
+      },
+      {
+        codigo: '0114',
+        apartado: 'GASTOS',
+        concepto: 'Primas de contratos de seguro',
+        valor: `${formatoEuroPlano(seguros0114)} €`,
+        valorTotal100: conRef100(seguros100),
+        copiar: formatoEuroPlano(seguros0114),
+        nota: 'Seguro de hogar, impago de alquiler y responsabilidad civil.',
+        destacado: false,
+      },
+      {
+        codigo: '0115',
+        apartado: 'GASTOS',
+        concepto: 'Comunidad, gestión y otros gastos deducibles',
+        valor: `${formatoEuroPlano(otros0115)} €`,
+        valorTotal100: conRef100(otros100),
+        copiar: formatoEuroPlano(otros0115),
+        nota: 'Comunidad, administración, formalización de contrato, limpieza y mobiliario.',
+        destacado: false,
+      },
+      {
+        codigo: '0117',
+        apartado: 'GASTOS',
+        concepto: 'Amortización del inmueble (3% construcción)',
+        valor: `${formatoEuroPlano(amortizacion0117)} €`,
+        valorTotal100: conRef100(amortizacion100),
+        copiar: formatoEuroPlano(amortizacion0117),
+        nota:
+          baseConstruccionAplicada > 0
+            ? `Calculado sobre ${redondear(baseConstruccionAplicada).toLocaleString('es-ES')} € × 3% × (${diasAlquilados}/${diasEjercicio} días).`
+            : 'Introduce el valor de construcción (sin suelo) para calcular automáticamente la amortización.',
+        destacado: false,
+      },
+      {
+        codigo: '0122',
+        apartado: 'GASTOS',
+        concepto: 'Total gastos deducibles (con amortización)',
+        valor: `${formatoEuroPlano(sumaGastos)} €`,
+        valorTotal100: conRef100(sumaGastos100),
+        copiar: formatoEuroPlano(sumaGastos),
+        nota: 'Suma de las casillas 0105 a 0117.',
+        destacado: false,
+      },
+      {
+        codigo: '0124',
+        apartado: 'RESULTADO',
+        concepto: 'Rendimiento neto previo (0102 − 0122)',
+        valor: `${formatoEuroPlano(rendimientoPrevio0124)} €`,
+        copiar: formatoEuroPlano(rendimientoPrevio0124),
+        nota: 'Beneficio neto antes de la reducción por alquiler de vivienda habitual.',
+        destacado: true,
+      },
+      {
+        codigo: '0128',
+        apartado: 'RESULTADO',
+        concepto: esAlquilerHabitaciones
+          ? 'Reducción vivienda habitual (0% — alquiler por habitaciones)'
+          : `Reducción vivienda habitual (${reduccionAplicadaPct}%)`,
+        valor: `${formatoEuroPlano(reduccion0128)} €`,
+        copiar: formatoEuroPlano(reduccion0128),
+        nota: esAlquilerHabitaciones
+          ? 'En alquiler por habitaciones no aplica reducción por vivienda habitual (0%).'
+          : rendimientoPrevio0124 > 0
+          ? 'Solo aplica a vivienda habitual (50% general desde 2024, 60% contratos previos/rehabilitación, 0% temporada/local).'
+          : 'No aplica reducción si el rendimiento neto previo es cero o negativo.',
+        destacado: false,
+      },
+      {
+        codigo: '0135',
+        apartado: 'RESULTADO',
+        concepto: 'Rendimiento neto reducido orientativo',
+        valor: `${formatoEuroPlano(rendimientoReducido0135)} €`,
+        copiar: formatoEuroPlano(rendimientoReducido0135),
+        nota: 'Importe final orientativo del inmueble a declarar en tu Modelo 100.',
+        destacado: true,
+      },
+    ],
+  };
+}
+

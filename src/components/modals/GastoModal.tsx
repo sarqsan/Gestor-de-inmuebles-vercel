@@ -11,7 +11,11 @@ import {
   Trash2,
   ExternalLink,
   Loader2,
+  Receipt,
+  Upload,
+  Check,
 } from 'lucide-react';
+import { cabecerasIA } from '../../lib/clienteIA';
 import type {
   CategoriaGasto,
   EstadoGasto,
@@ -41,7 +45,27 @@ interface GastoModalProps {
   inmuebleIdInicial?: string;
   currentUser?: UsuarioApp | null;
   onSave: (gasto: Gasto) => Promise<Gasto | void> | Gasto | void;
+  onUpdateInmueble?: (inmueble: Inmueble) => Promise<void> | void;
+  /** Permite incrustar un selector superior (p. ej. Gasto / Ingreso) en el mismo diálogo. */
+  headerSlot?: React.ReactNode;
+  /** Título opcional cuando se abre desde un flujo unificado (ej. «Añadir gasto o ingreso»). */
+  tituloPersonalizado?: string;
+  subtituloPersonalizado?: string;
   onClose: () => void;
+}
+
+interface DatosReciboIbiExtraidos {
+  referenciaCatastral: string | null;
+  valorCatastral: number | null;
+  valorSuelo: number | null;
+  valorConstruccion: number | null;
+  porcentajeSuelo: number | null;
+  importeIBI: number | null;
+  anioEjercicio: number | null;
+  titular: string | null;
+  direccion: string | null;
+  fechaLimitePago: string | null;
+  resumen: string;
 }
 
 const labelInmueble = (i: Inmueble): string =>
@@ -53,11 +77,20 @@ export const GastoModal: React.FC<GastoModalProps> = ({
   inmuebleIdInicial,
   currentUser,
   onSave,
+  onUpdateInmueble,
+  headerSlot,
+  tituloPersonalizado,
+  subtituloPersonalizado,
   onClose,
 }) => {
   const inmuebles = React.useMemo(() => inmueblesParaSeleccion(carteraCompleta, gastoParaEditar?.inmuebleId), [carteraCompleta, gastoParaEditar?.inmuebleId]);
 
   const isEditing = !!gastoParaEditar;
+  const tituloModal = isEditing ? 'Editar gasto' : tituloPersonalizado || 'Nuevo gasto';
+  const subtituloModal =
+    !isEditing && subtituloPersonalizado
+      ? subtituloPersonalizado
+      : 'Explotación (coste del alquiler) o financiación (cuota hipotecaria)';
   const hoy = new Date().toISOString().split('T')[0];
 
   const [inmuebleId, setInmuebleId] = useState<string>(
@@ -107,7 +140,7 @@ export const GastoModal: React.FC<GastoModalProps> = ({
   // mientras la operación está en curso, para no perder lo introducido).
   const { refDialogo, propsDialogo } = useDialogoAccesible(
     { abierto: true, onCerrar: onClose, cerrableConEscape: !guardando },
-    isEditing ? 'Editar gasto' : 'Nuevo gasto'
+    tituloModal
   );
 
   // UX-6 §12: cuando la validación falla, el foco va al primer campo con error para que
@@ -127,8 +160,74 @@ export const GastoModal: React.FC<GastoModalProps> = ({
   const [eliminarFactura, setEliminarFactura] = useState<boolean>(false);
   const [subiendo, setSubiendo] = useState<boolean>(false);
 
+  // Lectura automática de recibo de IBI (solo cuando categoría === 'IBI').
+  const [ibiLeyendo, setIbiLeyendo] = useState<boolean>(false);
+  const [ibiError, setIbiError] = useState<string | null>(null);
+  const [ibiExtraido, setIbiExtraido] = useState<DatosReciboIbiExtraidos | null>(null);
+  const [aplicarIbiAInmueble, setAplicarIbiAInmueble] = useState<boolean>(true);
+  const ibiInputRef = React.useRef<HTMLInputElement>(null);
+
   const tipo: TipoGasto = tipoDeCategoria(categoria);
   const esFinanciacion = tipo === 'FINANCIACION';
+  const esIBI = categoria === 'IBI';
+
+  const analizarReciboIbi = async (file: File) => {
+    setFacturaFile(file);
+    setEliminarFactura(false);
+    setIbiLeyendo(true);
+    setIbiError(null);
+    setIbiExtraido(null);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('No se pudo leer el archivo seleccionado.'));
+        reader.readAsDataURL(file);
+      });
+      const resp = await fetch('/api/extraer-recibo-ibi', {
+        method: 'POST',
+        headers: await cabecerasIA(),
+        body: JSON.stringify({
+          fileBase64: dataUrl,
+          mimeType: file.type,
+          fileName: file.name,
+        }),
+      });
+      const json = await resp.json().catch(() => ({}));
+      if (!resp.ok || !json.ok || !json.datos) {
+        setIbiError(json.error || 'No se pudieron extraer los datos de este recibo de IBI.');
+        return;
+      }
+      const d = json.datos as DatosReciboIbiExtraidos;
+      setIbiExtraido(d);
+      if (d.importeIBI !== null && d.importeIBI > 0) {
+        setImporte(String(d.importeIBI));
+      }
+      if (!concepto.trim()) {
+        setConcepto(d.anioEjercicio ? `IBI ${d.anioEjercicio}` : 'IBI');
+      }
+      if (d.fechaLimitePago) {
+        setFechaDevengo(d.fechaLimitePago);
+        if (estado === 'PAGADO') setFechaPago(d.fechaLimitePago);
+      } else if (d.anioEjercicio && fechaDevengo === hoy) {
+        const fechaDef = `${d.anioEjercicio}-10-01`;
+        setFechaDevengo(fechaDef);
+        if (estado === 'PAGADO') setFechaPago(fechaDef);
+      }
+      const tieneDatosCatastro = Boolean(
+        d.referenciaCatastral ||
+          d.valorCatastral !== null ||
+          d.valorSuelo !== null ||
+          d.valorConstruccion !== null ||
+          d.porcentajeSuelo !== null
+      );
+      setAplicarIbiAInmueble(tieneDatosCatastro);
+    } catch (err: any) {
+      setIbiError(err?.message || 'Error al analizar el recibo de IBI.');
+    } finally {
+      setIbiLeyendo(false);
+    }
+  };
 
   const categoriasDelTipo = useMemo(
     () => CATEGORIAS_GASTO.filter((c) => c.tipo === tipo),
@@ -150,6 +249,9 @@ export const GastoModal: React.FC<GastoModalProps> = ({
     const def = categoriaDef(cat);
     setDeducible(def.deduciblePorDefecto);
     setACargoDe(def.aCargoDePorDefecto);
+    if (cat === 'IBI' && facturaFile && !ibiExtraido && !ibiLeyendo) {
+      void analizarReciboIbi(facturaFile);
+    }
   };
 
   const importeNum = parseFloat(importe.replace(',', '.')) || 0;
@@ -242,8 +344,48 @@ export const GastoModal: React.FC<GastoModalProps> = ({
             setSubiendo(false);
           }
         }
+
+        // 4) Si es un recibo de IBI con datos catastrales extraídos y se marcó actualizar la ficha del inmueble.
+        if (esIBI && ibiExtraido && aplicarIbiAInmueble && onUpdateInmueble) {
+          const inmActual = carteraCompleta.find((i) => i.id === inmuebleId);
+          if (inmActual) {
+            const catPrev = inmActual.datosCatastrales || {};
+            const actualizado: Inmueble = {
+              ...inmActual,
+              referenciaCatastral:
+                ibiExtraido.referenciaCatastral || inmActual.referenciaCatastral,
+              porcentajeSuelo:
+                ibiExtraido.porcentajeSuelo !== null
+                  ? ibiExtraido.porcentajeSuelo
+                  : inmActual.porcentajeSuelo,
+              datosCatastrales: {
+                ...catPrev,
+                referenciaCatastral:
+                  ibiExtraido.referenciaCatastral || catPrev.referenciaCatastral,
+                valorCatastral:
+                  ibiExtraido.valorCatastral !== null
+                    ? ibiExtraido.valorCatastral
+                    : catPrev.valorCatastral,
+                valorSuelo:
+                  ibiExtraido.valorSuelo !== null
+                    ? ibiExtraido.valorSuelo
+                    : catPrev.valorSuelo,
+                valorConstruccion:
+                  ibiExtraido.valorConstruccion !== null
+                    ? ibiExtraido.valorConstruccion
+                    : catPrev.valorConstruccion,
+              },
+            };
+            await onUpdateInmueble(actualizado);
+          }
+        }
       },
-      mensajeExito: isEditing ? 'Gasto actualizado correctamente.' : 'Gasto registrado correctamente.',
+      mensajeExito:
+        esIBI && ibiExtraido && aplicarIbiAInmueble && onUpdateInmueble
+          ? 'Gasto de IBI guardado y datos catastrales aplicados al inmueble.'
+          : isEditing
+          ? 'Gasto actualizado correctamente.'
+          : 'Gasto registrado correctamente.',
       mensajeError: 'No se ha podido guardar el gasto.',
       origenesDatos: ['gastos'],
       // Si falla no se cierra: no se pierde nada de lo introducido (§15).
@@ -282,10 +424,10 @@ export const GastoModal: React.FC<GastoModalProps> = ({
             </div>
             <div>
               <h3 className="text-lg font-bold text-slate-900">
-                {isEditing ? 'Editar gasto' : 'Nuevo gasto'}
+                {tituloModal}
               </h3>
               <p className="text-xs text-slate-500">
-                Explotación (coste del alquiler) o financiación (cuota hipotecaria)
+                {subtituloModal}
               </p>
             </div>
           </div>
@@ -299,6 +441,7 @@ export const GastoModal: React.FC<GastoModalProps> = ({
         </div>
 
         <div className="p-6 overflow-y-auto space-y-5 flex-1">
+          {headerSlot}
           {hayErrores(erroresCampo) && <ResumenErrores mensaje={resumenErrores(erroresCampo)} />}
 
           {errorMsg && (
@@ -403,6 +546,114 @@ export const GastoModal: React.FC<GastoModalProps> = ({
               </select>
             </div>
           </div>
+
+          {/* Lector automático de recibo de IBI (solo cuando categoría === 'IBI') */}
+          {esIBI && (
+            <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <span className="text-xs font-bold text-emerald-950 inline-flex items-center gap-1.5">
+                    <Receipt className="w-4 h-4 text-emerald-700" />
+                    <span>Sube el recibo de IBI (PDF o foto)</span>
+                  </span>
+                  <p className="text-[11px] text-emerald-800">
+                    Extrae automáticamente importe, año, referencia catastral, valor del suelo, valor de construcción y % suelo.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={ibiLeyendo}
+                  onClick={() => ibiInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-emerald-800 bg-white border border-emerald-300 rounded-xl hover:bg-emerald-50 disabled:opacity-60 cursor-pointer transition-colors shrink-0"
+                >
+                  {ibiLeyendo ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                  <span>{ibiLeyendo ? 'Leyendo recibo…' : 'Subir recibo de IBI'}</span>
+                </button>
+                <input
+                  ref={ibiInputRef}
+                  type="file"
+                  accept=".pdf,application/pdf,image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) void analizarReciboIbi(file);
+                  }}
+                />
+              </div>
+
+              {ibiError && (
+                <p className="text-[11px] rounded-lg px-2.5 py-1.5 bg-rose-50 text-rose-700 border border-rose-200">
+                  {ibiError}
+                </p>
+              )}
+
+              {ibiExtraido && (
+                <div className="p-3 bg-white border border-emerald-200 rounded-xl space-y-2.5 text-[11px]">
+                  <p className="text-slate-700">{ibiExtraido.resumen}</p>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <div>
+                      <span className="text-[10px] text-slate-400 block">Ref. catastral</span>
+                      <strong className="font-mono text-slate-900">{ibiExtraido.referenciaCatastral || '—'}</strong>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 block">Valor catastral</span>
+                      <strong className="text-slate-900">
+                        {ibiExtraido.valorCatastral !== null ? `${ibiExtraido.valorCatastral.toLocaleString('es-ES')} €` : '—'}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 block">Valor del suelo</span>
+                      <strong className="text-slate-900">
+                        {ibiExtraido.valorSuelo !== null ? `${ibiExtraido.valorSuelo.toLocaleString('es-ES')} €` : '—'}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 block">Valor construcción</span>
+                      <strong className="text-slate-900">
+                        {ibiExtraido.valorConstruccion !== null ? `${ibiExtraido.valorConstruccion.toLocaleString('es-ES')} €` : '—'}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 block">% suelo</span>
+                      <strong className="text-emerald-700">
+                        {ibiExtraido.porcentajeSuelo !== null ? `${ibiExtraido.porcentajeSuelo} %` : '—'}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 block">Importe IBI</span>
+                      <strong className="text-slate-900">
+                        {ibiExtraido.importeIBI !== null ? `${ibiExtraido.importeIBI.toLocaleString('es-ES')} €` : '—'}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 block">Ejercicio</span>
+                      <strong className="text-slate-900">{ibiExtraido.anioEjercicio || '—'}</strong>
+                    </div>
+                  </div>
+                  {onUpdateInmueble &&
+                    (ibiExtraido.referenciaCatastral ||
+                      ibiExtraido.valorCatastral !== null ||
+                      ibiExtraido.valorSuelo !== null ||
+                      ibiExtraido.valorConstruccion !== null ||
+                      ibiExtraido.porcentajeSuelo !== null) && (
+                      <label className="flex items-start gap-2 pt-2 border-t border-emerald-100 text-xs font-medium text-emerald-950 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={aplicarIbiAInmueble}
+                          onChange={(e) => setAplicarIbiAInmueble(e.target.checked)}
+                          className="w-4 h-4 mt-0.5 rounded border-emerald-300 text-emerald-600 focus:ring-emerald-500"
+                        />
+                        <span className="inline-flex items-center gap-1 flex-wrap">
+                          <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          Actualizar también la ficha del inmueble (ref. catastral, valor catastral, valor suelo, construcción y % suelo)
+                        </span>
+                      </label>
+                    )}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Concepto y proveedor */}
           <div className="grid grid-cols-2 gap-4">
@@ -605,8 +856,12 @@ export const GastoModal: React.FC<GastoModalProps> = ({
                     className="hidden"
                     onChange={(e) => {
                       const f = e.target.files?.[0] || null;
-                      setFacturaFile(f);
-                      setEliminarFactura(false);
+                      if (f && esIBI) {
+                        void analizarReciboIbi(f);
+                      } else {
+                        setFacturaFile(f);
+                        setEliminarFactura(false);
+                      }
                     }}
                   />
                 </label>

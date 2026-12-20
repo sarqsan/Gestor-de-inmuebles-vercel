@@ -26,6 +26,11 @@ import type {
   UsuarioApp,
 } from '../types';
 import { mensajeDeErrorUsuario } from '../feedback/mensajes';
+import { CheckboxPrivacidadRGPD } from './privacidad/PoliticaPrivacidadModal';
+import {
+  aplicarAceptacionPrivacidadUsuario,
+  guardarAceptacionPrivacidadUsuario,
+} from '../lib/privacidadFirestore';
 
 export type PasoRegistroAutonomo = 'selector' | 'propietario' | 'profesional';
 
@@ -64,6 +69,7 @@ export const RegistroAutonomoView: React.FC<RegistroAutonomoViewProps> = ({
   const [paso, setPaso] = useState<PasoRegistroAutonomo>(pasoInicial || 'selector');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [aceptaPrivacidad, setAceptaPrivacidad] = useState(false);
 
   // Campos comunes
   const [nombre, setNombre] = useState('');
@@ -121,6 +127,10 @@ export const RegistroAutonomoView: React.FC<RegistroAutonomoViewProps> = ({
 
   const handleSubmitPropietario = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!aceptaPrivacidad) {
+      setErrorMsg('Debes aceptar la política de privacidad para crear tu cuenta.');
+      return;
+    }
     try {
       setLoading(true);
       setErrorMsg('');
@@ -144,8 +154,15 @@ export const RegistroAutonomoView: React.FC<RegistroAutonomoViewProps> = ({
         },
         { registerAutonomo }
       );
+      let usuarioFinal = usuario;
+      try {
+        const reg = await guardarAceptacionPrivacidadUsuario(usuario.id);
+        usuarioFinal = aplicarAceptacionPrivacidadUsuario(usuario, reg);
+      } catch {
+        // Si falla el guardado inmediato, el modal obligatorio de primer acceso lo volverá a registrar.
+      }
       // Alta completa: entrar directamente en el portal (sin segundo login).
-      await onComplete(usuario);
+      await onComplete(usuarioFinal);
     } catch (err: any) {
       setErrorMsg(mensajeDeErrorUsuario(err, 'No se pudo completar el registro.'));
     } finally {
@@ -155,6 +172,10 @@ export const RegistroAutonomoView: React.FC<RegistroAutonomoViewProps> = ({
 
   const handleSubmitProfesional = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!aceptaPrivacidad) {
+      setErrorMsg('Debes aceptar la política de privacidad para crear tu cuenta.');
+      return;
+    }
     if (catalogoNombres.length === 0) {
       setErrorMsg(
         'No se pudo cargar el catálogo de especialidades. Revisa tu conexión e inténtalo de nuevo.'
@@ -186,7 +207,14 @@ export const RegistroAutonomoView: React.FC<RegistroAutonomoViewProps> = ({
         },
         { registerAutonomo }
       );
-      await onComplete(usuario);
+      let usuarioFinal = usuario;
+      try {
+        const reg = await guardarAceptacionPrivacidadUsuario(usuario.id);
+        usuarioFinal = aplicarAceptacionPrivacidadUsuario(usuario, reg);
+      } catch {
+        // Si falla el guardado inmediato, el modal obligatorio de primer acceso lo volverá a registrar.
+      }
+      await onComplete(usuarioFinal);
     } catch (err: any) {
       setErrorMsg(mensajeDeErrorUsuario(err, 'No se pudo completar el registro.'));
     } finally {
@@ -468,6 +496,13 @@ export const RegistroAutonomoView: React.FC<RegistroAutonomoViewProps> = ({
                 />
               </div>
             </div>
+
+            <CheckboxPrivacidadRGPD
+              id="rgpd-registro-propietario"
+              checked={aceptaPrivacidad}
+              onChange={setAceptaPrivacidad}
+              perfil="PROPIETARIO"
+            />
 
             <div className="pt-4 flex items-center justify-between border-t border-slate-100">
               <div className="flex flex-col gap-1.5">
@@ -763,6 +798,13 @@ export const RegistroAutonomoView: React.FC<RegistroAutonomoViewProps> = ({
               />
             </div>
           </div>
+
+          <CheckboxPrivacidadRGPD
+            id="rgpd-registro-profesional"
+            checked={aceptaPrivacidad}
+            onChange={setAceptaPrivacidad}
+            perfil="PROFESIONAL"
+          />
 
           <div className="pt-4 flex items-center justify-between border-t border-slate-100">
             <div className="flex flex-col gap-1.5">

@@ -82,9 +82,9 @@ export const AlertaRenovacionCard: React.FC<AlertaRenovacionCardProps> = ({
         </button>
         <button
           onClick={() => onComprobarRenovacion(alerta.polizaId)}
-          className="px-3 py-1.5 bg-slate-900 hover:bg-black text-white text-xs font-bold rounded-lg transition-colors"
+          className="px-3 py-1.5 bg-slate-900 hover:bg-black text-white text-xs font-bold rounded-lg transition-colors cursor-pointer"
         >
-          Comprobar Renovación
+          Indicar renovación y comparar
         </button>
       </div>
     </div>

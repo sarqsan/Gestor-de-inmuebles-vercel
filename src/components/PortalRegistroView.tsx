@@ -27,6 +27,12 @@ import {
   ROLES_PREDEFINIDOS,
 } from '../types';
 import { mensajeDeErrorUsuario } from '../feedback/mensajes';
+import { CheckboxPrivacidadRGPD } from './privacidad/PoliticaPrivacidadModal';
+import {
+  aplicarAceptacionPrivacidadUsuario,
+  crearRegistroAceptacionPrivacidad,
+  guardarAceptacionPrivacidadUsuario,
+} from '../lib/privacidadFirestore';
 
 interface PortalRegistroViewProps {
   token: string;
@@ -86,6 +92,7 @@ export const PortalRegistroView: React.FC<PortalRegistroViewProps> = ({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [registroExitoso, setRegistroExitoso] = useState(false);
+  const [aceptaPrivacidad, setAceptaPrivacidad] = useState(false);
 
   // ACCESO-PROPIETARIOS: modo nominal — la invitación se lee por get() directo
   // (ID impredecible, regla pública si activa). Nunca se lista la colección.
@@ -205,6 +212,10 @@ export const PortalRegistroView: React.FC<PortalRegistroViewProps> = ({
       setErrorMsg('Por favor introduce una contraseña de al menos 6 caracteres para tu cuenta.');
       return;
     }
+    if (!aceptaPrivacidad) {
+      setErrorMsg('Debes aceptar la política de privacidad para activar tu cuenta.');
+      return;
+    }
     try {
       setLoading(true);
       setErrorMsg('');
@@ -221,7 +232,14 @@ export const PortalRegistroView: React.FC<PortalRegistroViewProps> = ({
         apellidos: apellidos.trim() || undefined,
         telefono: telefono.trim() || undefined,
       });
-      await onCompleteRegistro(usuarioApp, undefined, undefined, enlaceNominal);
+      let usuarioFinal = usuarioApp;
+      try {
+        const reg = await guardarAceptacionPrivacidadUsuario(usuarioApp.id);
+        usuarioFinal = aplicarAceptacionPrivacidadUsuario(usuarioApp, reg);
+      } catch {
+        // Si falla el guardado inmediato, el modal obligatorio de primer acceso lo volverá a registrar.
+      }
+      await onCompleteRegistro(usuarioFinal, undefined, undefined, enlaceNominal);
       setRegistroExitoso(true);
     } catch (err: any) {
       console.error('Error during nominal activation:', err);
@@ -248,6 +266,11 @@ export const PortalRegistroView: React.FC<PortalRegistroViewProps> = ({
       return;
     }
 
+    if (!aceptaPrivacidad) {
+      setErrorMsg('Debes aceptar la política de privacidad para completar el registro.');
+      return;
+    }
+
     try {
       setLoading(true);
       setErrorMsg('');
@@ -270,7 +293,14 @@ export const PortalRegistroView: React.FC<PortalRegistroViewProps> = ({
           provincia,
           municipio,
         });
-        await onCompleteRegistro(usuarioApp, undefined, undefined, enlaceMatch);
+        let usuarioFinal = usuarioApp;
+        try {
+          const reg = await guardarAceptacionPrivacidadUsuario(usuarioApp.id);
+          usuarioFinal = aplicarAceptacionPrivacidadUsuario(usuarioApp, reg);
+        } catch {
+          // Respaldo: el modal obligatorio de primer acceso volverá a registrar la aceptación.
+        }
+        await onCompleteRegistro(usuarioFinal, undefined, undefined, enlaceMatch);
         setRegistroExitoso(true);
         return;
       }
@@ -305,6 +335,7 @@ export const PortalRegistroView: React.FC<PortalRegistroViewProps> = ({
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         lastLoginAt: new Date().toISOString(),
+        ...crearRegistroAceptacionPrivacidad(),
       };
 
       let propietarioData: Partial<Propietario> | undefined;
@@ -494,6 +525,13 @@ export const PortalRegistroView: React.FC<PortalRegistroViewProps> = ({
                 </div>
               </div>
             </div>
+
+            <CheckboxPrivacidadRGPD
+              id="rgpd-registro-nominal"
+              checked={aceptaPrivacidad}
+              onChange={setAceptaPrivacidad}
+              perfil="PROPIETARIO"
+            />
 
             <div className="pt-4 flex items-center justify-between border-t border-slate-100">
               <button
@@ -715,6 +753,13 @@ export const PortalRegistroView: React.FC<PortalRegistroViewProps> = ({
               </div>
             </div>
           )}
+
+          <CheckboxPrivacidadRGPD
+            id="rgpd-registro-enlace"
+            checked={aceptaPrivacidad}
+            onChange={setAceptaPrivacidad}
+            perfil={tipoPerfilDeterminado}
+          />
 
           <div className="pt-4 flex items-center justify-between border-t border-slate-100">
             <button

@@ -353,3 +353,26 @@ export function getSolicitudDocEstadoInfo(estado: SolicitudDocEstado) {
       };
   }
 }
+
+/**
+ * Genera un mensaje listo para compartir el enlace seguro de aportación documental.
+ */
+export function generarMensajeWhatsappSolicitud(solicitud: SolicitudDocumentacion): string {
+  const baseUrl = typeof window !== 'undefined' ? window.location.origin : '';
+  const url = `${baseUrl}/#documentacion/${solicitud.token}`;
+  const listaDocs = solicitud.documentos
+    .map((d) => `• ${d.nombre}${d.obligatorio ? ' (obligatorio)' : ''}`)
+    .join('\n');
+  return [
+    `Hola ${solicitud.candidatoNombre},`,
+    '',
+    `Para avanzar con tu solicitud del inmueble en ${solicitud.inmuebleDireccion || solicitud.inmuebleNombre}, puedes subir la documentación necesaria en este enlace seguro:`,
+    url,
+    '',
+    listaDocs ? `Documentación solicitada:\n${listaDocs}` : '',
+    '',
+    'Gracias.',
+  ]
+    .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
+    .join('\n');
+}

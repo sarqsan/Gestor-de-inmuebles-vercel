@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { cabecerasIA } from '../lib/clienteIA';
 import {
   SolicitudSeguroImpago,
   ConfiguracionAseguradora,
@@ -106,6 +107,8 @@ export const DetalleSolicitudSeguroModal: React.FC<DetalleSolicitudSeguroModalPr
   const [isAnalyzingResponse, setIsAnalyzingResponse] = useState(false);
   const [isCheckingGmail, setIsCheckingGmail] = useState(false);
   const [gmailStatusNotice, setGmailStatusNotice] = useState<string | null>(null);
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [loadedEmailSubject, setLoadedEmailSubject] = useState<string>('');
 
   // Owner decision state
   const [ownerDecision, setOwnerDecision] = useState<DecisionFinalPropietarioSeguro>(
@@ -119,7 +122,7 @@ export const DetalleSolicitudSeguroModal: React.FC<DetalleSolicitudSeguroModalPr
     try {
       const res = await fetch('/api/generar-correo-aseguradora', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await cabecerasIA(),
         body: JSON.stringify({
           solicitudSeguro: sol,
           aseguradora: aseguradora,
@@ -244,12 +247,22 @@ export const DetalleSolicitudSeguroModal: React.FC<DetalleSolicitudSeguroModalPr
         return;
       }
 
-      // Buscar mensajes con la referencia exacta del expediente
-      const query = `"${sol.referenciaUnica}"`;
-      const messages = await searchGmailMessages(token, query);
+      // Buscar mensajes con la referencia exacta del expediente y, si no aparece, por remitente de la aseguradora
+      const queryRef = `"${sol.referenciaUnica}"`;
+      let messages = await searchGmailMessages(token, queryRef);
+      let encontradoPor = 'referencia del expediente';
+
+      if ((!messages || messages.length === 0) && sol.aseguradoraEmail?.trim()) {
+        messages = await searchGmailMessages(token, `from:${sol.aseguradoraEmail.trim()}`);
+        encontradoPor = `remitente (${sol.aseguradoraEmail.trim()})`;
+      }
 
       if (!messages || messages.length === 0) {
-        setGmailStatusNotice(`No se han encontrado correos nuevos con la referencia [${sol.referenciaUnica}].`);
+        setGmailStatusNotice(
+          `No se han encontrado correos de respuesta con la referencia [${sol.referenciaUnica}]${
+            sol.aseguradoraEmail ? ` ni desde ${sol.aseguradoraEmail}` : ''
+          }. Puedes pegar el correo manualmente abajo.`
+        );
         return;
       }
 
@@ -257,13 +270,18 @@ export const DetalleSolicitudSeguroModal: React.FC<DetalleSolicitudSeguroModalPr
       const latestMsg = await getGmailMessageDetails(token, messages[0].id);
       if (latestMsg && latestMsg.body) {
         setIncomingResponseText(latestMsg.body);
-        setGmailStatusNotice(`¡Correo recibido de ${latestMsg.from} cargado automáticamente!`);
+        setLoadedEmailSubject(latestMsg.subject || '');
+        setGmailStatusNotice(
+          `Correo cargado desde ${latestMsg.from || 'la aseguradora'} (${encontradoPor}). Analizando con IA...`
+        );
         // Analizar con IA de inmediato
-        await handleAnalyzeSpecificText(latestMsg.body);
+        await handleAnalyzeSpecificText(latestMsg.body, latestMsg.subject);
+      } else {
+        setGmailStatusNotice('Se encontró un mensaje en Gmail, pero no contenía texto legible.');
       }
     } catch (e: any) {
       console.error('Error buscando respuestas en Gmail:', e);
-      setGmailStatusNotice(`Error al consultar Gmail: ${e.message}`);
+      setGmailStatusNotice(`Error al consultar Gmail: ${e?.message || 'Error desconocido'}`);
     } finally {
       setIsCheckingGmail(false);
     }
@@ -276,51 +294,77 @@ export const DetalleSolicitudSeguroModal: React.FC<DetalleSolicitudSeguroModalPr
     setTimeout(() => setCopiedEmail(false), 2500);
   };
 
-  // Procesar texto de respuesta con IA
-  const handleAnalyzeSpecificText = async (textToAnalyze: string) => {
+  // Procesar texto de respuesta con IA real (fail-closed: nunca simula un aprobado si falla la API)
+  const handleAnalyzeSpecificText = async (textToAnalyze: string, subjectOverride?: string) => {
     if (!textToAnalyze.trim()) return;
     setIsAnalyzingResponse(true);
+    setAnalysisError(null);
 
     try {
       const res = await fetch('/api/analizar-respuesta-aseguradora', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await cabecerasIA(),
         body: JSON.stringify({
           emailTexto: textToAnalyze,
-          emailAsunto: `Re: [${sol.referenciaUnica}]`,
+          emailAsunto: subjectOverride || loadedEmailSubject || `Re: [${sol.referenciaUnica}]`,
           aseguradoraNombre: sol.aseguradoraNombre,
           rentaMensual: sol.rentaMensual,
         }),
       });
 
-      let parsedAI = {
-        dictamen: 'FAVORABLE' as DictamenAseguradora,
-        dictamenTexto: 'Operación Aprobada / Favorable',
-        importeMaximoAsegurable: sol.rentaMensual,
-        condiciones: ['Cobertura de 12 meses', 'Defensa jurídica hasta 3.000 €'],
-        documentosRequeridos: [] as string[],
-        resumenEjecutivo: 'La aseguradora ha emitido resolución favorable sin condiciones adicionales.',
-        requiereAtencionPropietario: false,
-      };
-
-      if (res.ok) {
-        const data = await res.json();
-        if (data.dictamen) {
-          parsedAI = data;
-        }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.dictamen) {
+        setAnalysisError(
+          data?.error || 'No se pudo analizar el correo de la aseguradora con IA. Revisa el texto o reinténtalo en unos segundos.'
+        );
+        return;
       }
+
+      const detalleResumen = [
+        `Resultado: ${data.dictamen}`,
+        data.asegurable === true ? 'Asegurable: SÍ' : data.asegurable === false ? 'Asegurable: NO' : 'Asegurable: Pendiente',
+        typeof data.cuotaMensual === 'number' ? `Cuota: ${data.cuotaMensual} €/mes` : null,
+        typeof data.primaAnual === 'number' ? `Prima anual: ${data.primaAnual} €` : null,
+        Array.isArray(data.documentosRequeridos) && data.documentosRequeridos.length > 0
+          ? `Docs requeridos: ${data.documentosRequeridos.length}`
+          : null,
+        data.resumenEjecutivo || null,
+      ].filter(Boolean).join(' · ');
 
       const updated: SolicitudSeguroImpago = {
         ...sol,
         estado: 'RESPUESTA_PROCESADA',
-        dictamenAseguradora: parsedAI.dictamen,
-        importeMaximoAsegurable: parsedAI.importeMaximoAsegurable,
-        condicionesEstipuladas: parsedAI.condiciones,
-        documentosSolicitadosExtra: parsedAI.documentosRequeridos,
-        resumenProcesadoIA: parsedAI.resumenEjecutivo,
+        dictamenAseguradora: data.dictamen as DictamenAseguradora,
+        asegurable: typeof data.asegurable === 'boolean' ? data.asegurable : null,
+        importeMaximoAsegurable:
+          typeof data.importeMaximoAsegurable === 'number' && data.importeMaximoAsegurable > 0
+            ? data.importeMaximoAsegurable
+            : sol.rentaMensual,
+        primaAnualCalculada:
+          typeof data.primaAnual === 'number' && data.primaAnual > 0 ? data.primaAnual : undefined,
+        cuotaMensualSeguro:
+          typeof data.cuotaMensual === 'number' && data.cuotaMensual > 0 ? data.cuotaMensual : null,
+        franquiciaAseguradora: typeof data.franquicia === 'string' && data.franquicia ? data.franquicia : undefined,
+        fianzaOAvalRequerido:
+          typeof data.fianzaOAvalRequerido === 'string' && data.fianzaOAvalRequerido
+            ? data.fianzaOAvalRequerido
+            : undefined,
+        referenciaExpedienteAseguradora:
+          typeof data.referenciaExpediente === 'string' && data.referenciaExpediente
+            ? data.referenciaExpediente
+            : undefined,
+        motivoResolucionAseguradora:
+          typeof data.motivoResolucion === 'string' && data.motivoResolucion
+            ? data.motivoResolucion
+            : undefined,
+        condicionesEstipuladas: Array.isArray(data.condiciones) ? data.condiciones : [],
+        documentosSolicitadosExtra: Array.isArray(data.documentosRequeridos) ? data.documentosRequeridos : [],
+        resumenProcesadoIA: typeof data.resumenEjecutivo === 'string' ? data.resumenEjecutivo : '',
         emailRespuestaRaw: textToAnalyze,
         fechaRecepcionRespuesta: new Date().toISOString(),
         procesadoConIA: true,
+        origenRespuestaIA: data.origenRespuesta === 'PROVEEDOR' ? 'PROVEEDOR' : 'DETERMINISTA',
+        modeloUtilizadoIA: typeof data.modeloUtilizado === 'string' ? data.modeloUtilizado : undefined,
         fechaActualizacion: new Date().toISOString(),
         historial: [
           ...sol.historial,
@@ -328,8 +372,8 @@ export const DetalleSolicitudSeguroModal: React.FC<DetalleSolicitudSeguroModalPr
             id: `hist_${Date.now()}`,
             fecha: new Date().toISOString(),
             autor: 'sistema_ia',
-            accion: 'Dictamen de aseguradora analizado por IA',
-            detalle: `Resultado: ${parsedAI.dictamen} - ${parsedAI.resumenEjecutivo}`,
+            accion: 'Correo de aseguradora analizado con IA',
+            detalle: detalleResumen,
           },
         ],
       };
@@ -338,6 +382,7 @@ export const DetalleSolicitudSeguroModal: React.FC<DetalleSolicitudSeguroModalPr
       onUpdateSolicitud(updated);
     } catch (e) {
       console.error('Error analizando respuesta:', e);
+      setAnalysisError('Error de conexión al analizar el correo de la aseguradora. Tu texto se ha conservado.');
     } finally {
       setIsAnalyzingResponse(false);
     }
@@ -859,12 +904,19 @@ export const DetalleSolicitudSeguroModal: React.FC<DetalleSolicitudSeguroModalPr
                    id="campo-texto-del-correo-de-respuesta-recibido-d"/>
               </div>
 
+              {analysisError && (
+                <div role="alert" className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs font-semibold flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <span>{analysisError}</span>
+                </div>
+              )}
+
               <div className="flex justify-end">
                 <button
                   type="button"
                   onClick={handleAnalyzeIncomingResponse}
                   disabled={isAnalyzingResponse || !incomingResponseText.trim()}
-                  className="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-black rounded-xl transition-colors shadow-md shadow-sky-600/20 flex items-center gap-1.5"
+                  className="px-4 py-2 bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-xs font-black rounded-xl transition-colors shadow-md shadow-sky-600/20 flex items-center gap-1.5"
                 >
                   <Sparkles className="w-4 h-4" />
                   {isAnalyzingResponse ? 'Analizando con Gemini...' : 'Procesar Dictamen con IA'}
@@ -874,10 +926,19 @@ export const DetalleSolicitudSeguroModal: React.FC<DetalleSolicitudSeguroModalPr
               {/* Extracted Structured Results */}
               {sol.procesadoConIA && (
                 <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4 animate-in fade-in duration-200">
-                  <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                    <span className="font-black text-xs text-slate-800 uppercase tracking-wider">
-                      Dictamen Oficial Extraído por IA
-                    </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-black text-xs text-slate-800 uppercase tracking-wider">
+                        Dictamen Extraído del Correo
+                      </span>
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                        sol.origenRespuestaIA === 'PROVEEDOR'
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-slate-100 text-slate-600 border-slate-200'
+                      }`}>
+                        {sol.origenRespuestaIA === 'PROVEEDOR' ? 'IA real (Gemini)' : 'Análisis previo'}
+                      </span>
+                    </div>
                     <span className={`px-3 py-1 rounded-full text-xs font-black border ${
                       sol.dictamenAseguradora === 'FAVORABLE'
                         ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
@@ -887,42 +948,120 @@ export const DetalleSolicitudSeguroModal: React.FC<DetalleSolicitudSeguroModalPr
                         ? 'bg-rose-100 text-rose-800 border-rose-300'
                         : 'bg-blue-100 text-blue-800 border-blue-300'
                     }`}>
-                      {sol.dictamenAseguradora}
+                      {sol.dictamenAseguradora.replaceAll('_', ' ')}
                     </span>
                   </div>
+
+                  {/* Key extracted metrics: insurability, monthly quota, annual premium, max insured rent */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <div className="p-2.5 bg-white rounded-xl border border-slate-200">
+                      <span className="text-[10px] font-bold text-slate-500 uppercase block">¿Asegurable?</span>
+                      <span className={`text-xs font-black ${
+                        sol.asegurable === true || sol.dictamenAseguradora === 'FAVORABLE' || sol.dictamenAseguradora === 'FAVORABLE_CONDICIONADO'
+                          ? 'text-emerald-700'
+                          : sol.asegurable === false || sol.dictamenAseguradora === 'DESFAVORABLE'
+                          ? 'text-rose-700'
+                          : 'text-amber-700'
+                      }`}>
+                        {sol.asegurable === true || sol.dictamenAseguradora === 'FAVORABLE' || sol.dictamenAseguradora === 'FAVORABLE_CONDICIONADO'
+                          ? 'SÍ, asegurable'
+                          : sol.asegurable === false || sol.dictamenAseguradora === 'DESFAVORABLE'
+                          ? 'NO asegurable'
+                          : 'Pendiente'}
+                      </span>
+                    </div>
+                    <div className="p-2.5 bg-white rounded-xl border border-slate-200">
+                      <span className="text-[10px] font-bold text-slate-500 uppercase block">Cuota mensual</span>
+                      <span className="text-xs font-black text-slate-900 font-mono">
+                        {typeof sol.cuotaMensualSeguro === 'number' && sol.cuotaMensualSeguro > 0
+                          ? `${sol.cuotaMensualSeguro.toLocaleString('es-ES', { minimumFractionDigits: 2 })} €/mes`
+                          : 'No indicada'}
+                      </span>
+                    </div>
+                    <div className="p-2.5 bg-white rounded-xl border border-slate-200">
+                      <span className="text-[10px] font-bold text-slate-500 uppercase block">Prima anual</span>
+                      <span className="text-xs font-black text-slate-900 font-mono">
+                        {typeof sol.primaAnualCalculada === 'number' && sol.primaAnualCalculada > 0
+                          ? `${sol.primaAnualCalculada.toLocaleString('es-ES', { minimumFractionDigits: 2 })} €/año`
+                          : 'No indicada'}
+                      </span>
+                    </div>
+                    <div className="p-2.5 bg-white rounded-xl border border-slate-200">
+                      <span className="text-[10px] font-bold text-slate-500 uppercase block">Renta máx. aseg.</span>
+                      <span className="text-xs font-black text-slate-900 font-mono">
+                        {typeof sol.importeMaximoAsegurable === 'number' && sol.importeMaximoAsegurable > 0
+                          ? `${sol.importeMaximoAsegurable.toLocaleString('es-ES')} €/mes`
+                          : '—'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {(sol.franquiciaAseguradora || sol.fianzaOAvalRequerido || sol.referenciaExpedienteAseguradora) && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                      {sol.franquiciaAseguradora && (
+                        <div className="p-2.5 bg-white rounded-xl border border-slate-200">
+                          <span className="text-[10px] font-bold text-slate-500 uppercase block">Franquicia</span>
+                          <span className="font-semibold text-slate-800">{sol.franquiciaAseguradora}</span>
+                        </div>
+                      )}
+                      {sol.fianzaOAvalRequerido && (
+                        <div className="p-2.5 bg-amber-50 rounded-xl border border-amber-200">
+                          <span className="text-[10px] font-bold text-amber-800 uppercase block">Fianza / Aval requerido</span>
+                          <span className="font-semibold text-amber-950">{sol.fianzaOAvalRequerido}</span>
+                        </div>
+                      )}
+                      {sol.referenciaExpedienteAseguradora && (
+                        <div className="p-2.5 bg-white rounded-xl border border-slate-200">
+                          <span className="text-[10px] font-bold text-slate-500 uppercase block">Ref. aseguradora</span>
+                          <span className="font-mono font-semibold text-slate-800">{sol.referenciaExpedienteAseguradora}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   <p className="text-xs text-slate-800 font-semibold bg-white p-3 rounded-xl border border-slate-200">
                     {sol.resumenProcesadoIA || 'Dictamen procesado correctamente.'}
                   </p>
 
+                  {sol.motivoResolucionAseguradora && (
+                    <div className="p-3 bg-white rounded-xl border border-slate-200 text-xs">
+                      <span className="text-[10px] font-bold text-slate-500 uppercase block mb-0.5">Motivo indicado por la aseguradora</span>
+                      <p className="text-slate-700">{sol.motivoResolucionAseguradora}</p>
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="p-3 bg-white rounded-xl border border-slate-200">
                       <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
-                        Condiciones Notificadas:
+                        Condiciones / Coberturas:
                       </span>
                       {sol.condicionesEstipuladas && sol.condicionesEstipuladas.length > 0 ? (
                         <ul className="text-xs text-slate-700 space-y-1">
                           {sol.condicionesEstipuladas.map((c, i) => (
-                            <li key={i} className="flex items-center gap-1.5 font-medium">
-                              <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            <li key={i} className="flex items-start gap-1.5 font-medium">
+                              <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
                               <span>{c}</span>
                             </li>
                           ))}
                         </ul>
                       ) : (
-                        <span className="text-xs text-slate-400 italic">Póliza estándar de 12 meses.</span>
+                        <span className="text-xs text-slate-400 italic">No se detallan condiciones específicas en el correo.</span>
                       )}
                     </div>
 
-                    <div className="p-3 bg-white rounded-xl border border-slate-200">
-                      <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                    <div className={`p-3 rounded-xl border ${
+                      sol.documentosSolicitadosExtra && sol.documentosSolicitadosExtra.length > 0
+                        ? 'bg-amber-50 border-amber-300'
+                        : 'bg-white border-slate-200'
+                    }`}>
+                      <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider block mb-1">
                         Documentación Adicional Requerida:
                       </span>
                       {sol.documentosSolicitadosExtra && sol.documentosSolicitadosExtra.length > 0 ? (
-                        <ul className="text-xs text-amber-900 space-y-1">
+                        <ul className="text-xs text-amber-950 space-y-1">
                           {sol.documentosSolicitadosExtra.map((d, i) => (
-                            <li key={i} className="flex items-center gap-1.5 font-bold">
-                              <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                            <li key={i} className="flex items-start gap-1.5 font-bold">
+                              <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
                               <span>{d}</span>
                             </li>
                           ))}

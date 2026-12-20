@@ -180,21 +180,26 @@ export const AvisoIncidenciasDatos: React.FC<AvisoIncidenciasDatosProps> = ({
             <p className="text-xs font-bold text-amber-900">{tituloAviso(incidencias)}</p>
             <p className="text-[11px] text-amber-900/90 mt-1 leading-relaxed">{detalleAviso(incidencias)}</p>
 
-            <ul className="mt-2 space-y-1">
+            <ul className="mt-2 space-y-2">
               {datos.map((incidencia) => (
-                <li key={incidencia.id} className="text-[11px] text-amber-900/90 flex items-start gap-2">
-                  <span className="font-semibold">
-                    {incidencia.tipo === 'GUARDADO' ? 'Guardado' : 'Lectura'} · {incidencia.etiqueta}:
-                  </span>
-                  <span className="min-w-0">{incidencia.mensaje}</span>
+                <li
+                  key={incidencia.id}
+                  className="text-[11px] text-amber-900/90 flex items-start justify-between gap-2 bg-amber-100/50 rounded-xl px-2.5 py-2"
+                >
+                  <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-baseline sm:gap-1.5">
+                    <span className="font-semibold shrink-0">
+                      {incidencia.tipo === 'GUARDADO' ? 'Guardado' : 'Lectura'} · {incidencia.etiqueta}:
+                    </span>
+                    <span className="min-w-0 break-words leading-relaxed">{incidencia.mensaje}</span>
+                  </div>
                   <button
                     type="button"
                     onClick={() => onDescartar(incidencia.id)}
-                    className="ml-auto shrink-0 text-amber-700 hover:text-amber-900 cursor-pointer"
+                    className="shrink-0 text-amber-700 hover:text-amber-900 cursor-pointer p-0.5"
                     title="Descartar este aviso"
                     aria-label={`Descartar aviso de ${incidencia.etiqueta}`}
                   >
-                    <X className="w-3 h-3" />
+                    <X className="w-3.5 h-3.5" />
                   </button>
                 </li>
               ))}

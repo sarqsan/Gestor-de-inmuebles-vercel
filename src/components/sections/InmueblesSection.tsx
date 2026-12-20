@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
+import { cabecerasIA } from '../../lib/clienteIA';
+import { calcularAmortizacionAnualOrientativa } from '../../utils/deducibilidadEngine';
 import {
   Inmueble,
   Candidato,
@@ -14,6 +16,7 @@ import {
   EstadoCobroAlquiler,
   UsuarioApp,
   Profesional,
+  Gasto,
 } from '../../types';
 import { MantenimientoInmueblePanel } from '../mantenimiento/MantenimientoInmueblePanel';
 import { ReformasInmueblePanel } from '../reformas/ReformasInmueblePanel';
@@ -23,6 +26,10 @@ import { PublicacionInmueblesPanel } from '../PublicacionInmueblesPanel';
 import { CentroOperativoInmueblePanel } from '../inmueble/CentroOperativoInmueblePanel';
 import { PanelTitularidadesInmueble } from '../titularidades/PanelTitularidadesInmueble';
 import { BajaInmuebleModal } from '../modals/BajaInmuebleModal';
+import {
+  GestionContratoHistoricoModal,
+  ModoGestionContrato,
+} from '../modals/GestionContratoHistoricoModal';
 import { GestionImagenesModal } from '../GestionImagenesModal';
 import { VerAgendaInmuebleModal } from '../VerAgendaInmuebleModal';
 import { getInmuebleCoverUrl } from '../../utils/imageUtils';
@@ -104,6 +111,8 @@ import {
   Banknote,
   AlertCircle,
   Paperclip,
+  TrendingUp,
+  UserMinus,
 } from 'lucide-react';
 import { confirmar } from '../../feedback/confirmacion';
 import { ejecutarOperacion } from '../../feedback/operaciones';
@@ -297,6 +306,12 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
   const [editIbanCobro, setEditIbanCobro] = useState('');
   const [editCertificadoEnergetico, setEditCertificadoEnergetico] = useState('');
   const [editNumeroRegistroPropiedad, setEditNumeroRegistroPropiedad] = useState('');
+  // Datos patrimoniales y base de amortización IRPF
+  const [editValorAdquisicion, setEditValorAdquisicion] = useState('');
+  const [editGastosCompra, setEditGastosCompra] = useState('');
+  const [editPorcentajeSuelo, setEditPorcentajeSuelo] = useState('');
+  const [editValoracionEstimada, setEditValoracionEstimada] = useState('');
+  const [editFechaAdquisicion, setEditFechaAdquisicion] = useState('');
   // Búsqueda LOCAL de titulares en la edición (igual que en el alta).
   const [editBusquedaTitular, setEditBusquedaTitular] = useState('');
   // El modelo binario («segundo propietario» tecleado) ya NO se edita aquí: sus
@@ -370,6 +385,11 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
 
   // Modal para registrar cobro rápido desde la ficha del inmueble
   const [cobroToPay, setCobroToPay] = useState<CobroPeriodo | null>(null);
+  const [modalGestionContrato, setModalGestionContrato] = useState<{
+    modo: ModoGestionContrato;
+    contrato?: ContratoFormalizacion;
+    inmuebleId?: string;
+  } | null>(null);
 
   // UX-6 §11: semántica de diálogo, foco dentro y Escape en los cuatro diálogos de la
   // sección (edición, alta, formalizar contrato y registrar cobro).
@@ -460,9 +480,10 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
   const linkedPropietarioPrincipal = useMemo(() => {
     if (!selectedInmueble) return null;
     const propId =
+      selectedInmueble.datosFiscales?.propietarioPrincipal?.propietarioId ||
+      selectedInmueble.titularesIds?.[0] ||
       selectedInmueble.propietarioId ||
-      selectedInmueble.propietarioPrincipalId ||
-      selectedInmueble.datosFiscales?.propietarioPrincipal?.propietarioId;
+      selectedInmueble.propietarioPrincipalId;
     if (propId) {
       const found = propietarios.find((p) => p.id === propId);
       if (found) return found;
@@ -474,6 +495,30 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
     }
     return null;
   }, [selectedInmueble, propietarios]);
+
+  const etiquetaTitularesDe = (inm: Inmueble): string => {
+    const df = inm.datosFiscales;
+    const p1 = df?.propietarioPrincipal?.nombre;
+    const p2 = df?.tieneSegundoPropietario ? df?.segundoPropietario?.nombre : undefined;
+    if (p1 && p2) return `${p1} · ${p2}`;
+    if (p1) return p1;
+    if (inm.titularesIds && inm.titularesIds.length > 0) {
+      const nombres = inm.titularesIds
+        .map((id) => propietarios.find((p) => p.id === id)?.nombre)
+        .filter((n): n is string => Boolean(n));
+      if (nombres.length > 0) return nombres.join(' · ');
+    }
+    const fallbackId = inm.propietarioId || inm.propietarioPrincipalId;
+    return (fallbackId && propietarios.find((p) => p.id === fallbackId)?.nombre) || '';
+  };
+
+  const etiquetaInquilinosDe = (inm: Inmueble, contrato?: ContratoFormalizacion): string => {
+    if (contrato?.candidatoNombre && contrato?.cotitularNombre) {
+      return `${contrato.candidatoNombre} y ${contrato.cotitularNombre}`;
+    }
+    if (contrato?.candidatoNombre) return contrato.candidatoNombre;
+    return inm.inquilinoActualNombre || 'Arrendatario formalizado';
+  };
 
   /** Inmuebles conservados en el histórico (vendidos o dados de baja). */
   const inmueblesHistoricos = useMemo(() => inmueblesDadosDeBaja(inmuebles), [inmuebles]);
@@ -830,6 +875,11 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
     setEditIbanCobro(currentIban);
     setEditCertificadoEnergetico(df?.certificadoEnergetico || '');
     setEditNumeroRegistroPropiedad(df?.numeroRegistroPropiedad || '');
+    setEditValorAdquisicion(inm.valorAdquisicion !== undefined ? String(inm.valorAdquisicion) : '');
+    setEditGastosCompra(inm.gastosCompra !== undefined ? String(inm.gastosCompra) : '');
+    setEditPorcentajeSuelo(inm.porcentajeSuelo !== undefined ? String(inm.porcentajeSuelo) : '');
+    setEditValoracionEstimada(inm.valoracionEstimada !== undefined ? String(inm.valoracionEstimada) : '');
+    setEditFechaAdquisicion(inm.fechaAdquisicion || '');
 
     // Misma prioridad que los motores. propietarioId gana para que abrir y
     // guardar no sustituya el titular operativo por otra referencia desalineada.
@@ -868,7 +918,7 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
     try {
       const resp = await fetch('/api/catastro/consultar', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await cabecerasIA(),
         body: JSON.stringify({ referenciaCatastral: ref }),
       });
       const j = await resp.json();
@@ -976,6 +1026,11 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
       cuentaBancariaCobroId: editSelectedCuentaId && editSelectedCuentaId !== 'custom' ? editSelectedCuentaId : undefined,
       ibanCobro: editIbanCobro.trim() || undefined,
       datosFiscales,
+      valorAdquisicion: editValorAdquisicion.trim() !== '' ? Number(editValorAdquisicion.replace(',', '.')) : undefined,
+      gastosCompra: editGastosCompra.trim() !== '' ? Number(editGastosCompra.replace(',', '.')) : undefined,
+      porcentajeSuelo: editPorcentajeSuelo.trim() !== '' ? Math.min(100, Math.max(0, Number(editPorcentajeSuelo.replace(',', '.')))) : undefined,
+      valoracionEstimada: editValoracionEstimada.trim() !== '' ? Number(editValoracionEstimada.replace(',', '.')) : undefined,
+      fechaAdquisicion: editFechaAdquisicion.trim() || undefined,
     };
 
     // D2 (§6): misma coherencia estructural que en el alta.
@@ -1107,7 +1162,7 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
                   <span className="font-medium text-slate-700">
                     Propietario:{' '}
                     <strong className="text-slate-900">
-                      {linkedPropietarioPrincipal?.nombre || selectedInmueble.datosFiscales?.propietarioPrincipal?.nombre || 'Sin asignar'}
+                      {etiquetaTitularesDe(selectedInmueble) || linkedPropietarioPrincipal?.nombre || 'Sin asignar'}
                     </strong>
                   </span>
                   {linkedPropietarioPrincipal?.nifCif && (
@@ -1121,7 +1176,7 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
                     <span>
                       Inquilino actual:{' '}
                       <strong className="text-purple-950 font-bold">
-                        {activeContract?.candidatoNombre || selectedInmueble.inquilinoActualNombre || 'Arrendatario formalizado'}
+                        {etiquetaInquilinosDe(selectedInmueble, activeContract)}
                       </strong>
                     </span>
                   </div>
@@ -1239,8 +1294,8 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
               <span className="text-slate-600">
                 Titular del inmueble:{' '}
                 <strong className="text-slate-900" data-tour="ficha-titular">
-                  {linkedPropietarioPrincipal?.nombre ||
-                    df?.propietarioPrincipal?.nombre ||
+                  {etiquetaTitularesDe(selectedInmueble) ||
+                    linkedPropietarioPrincipal?.nombre ||
                     'Sin configurar'}
                 </strong>
                 {(df?.propietarioPrincipal?.nifDni || linkedPropietarioPrincipal?.nifCif) && (
@@ -1372,6 +1427,112 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
                       </div>
                     </div>
 
+                    {(selectedInmueble.valorAdquisicion !== undefined ||
+                      selectedInmueble.gastosCompra !== undefined ||
+                      selectedInmueble.porcentajeSuelo !== undefined ||
+                      selectedInmueble.valoracionEstimada !== undefined ||
+                      (selectedInmueble.valoracionesAnuales && selectedInmueble.valoracionesAnuales.length > 0)) && (
+                      <div className="p-3 bg-white rounded-xl border border-emerald-200 sm:col-span-2 lg:col-span-3 space-y-2">
+                        <span className="text-[10px] uppercase font-bold text-emerald-700 block">
+                          Datos patrimoniales y base de amortización
+                        </span>
+                        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+                          <div>
+                            <span className="text-[10px] text-slate-400 block">Compra</span>
+                            <span className="font-bold text-slate-900">
+                              {selectedInmueble.valorAdquisicion !== undefined ? `${selectedInmueble.valorAdquisicion.toLocaleString('es-ES')} €` : '—'}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-slate-400 block">Gastos compra</span>
+                            <span className="font-bold text-slate-900">
+                              {selectedInmueble.gastosCompra !== undefined ? `${selectedInmueble.gastosCompra.toLocaleString('es-ES')} €` : '—'}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-slate-400 block">% suelo</span>
+                            <span className="font-bold text-slate-900">
+                              {selectedInmueble.porcentajeSuelo !== undefined ? `${selectedInmueble.porcentajeSuelo} %` : '—'}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-slate-400 block">Valoración actual</span>
+                            <span className="font-bold text-slate-900">
+                              {selectedInmueble.valoracionEstimada !== undefined ? `${selectedInmueble.valoracionEstimada.toLocaleString('es-ES')} €` : '—'}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-slate-400 block">Fecha adquisición</span>
+                            <span className="font-bold text-slate-900">
+                              {selectedInmueble.fechaAdquisicion || '—'}
+                            </span>
+                          </div>
+                        </div>
+                        {(selectedInmueble.datosCatastrales?.valorCatastral !== undefined ||
+                          selectedInmueble.datosCatastrales?.valorSuelo !== undefined ||
+                          selectedInmueble.datosCatastrales?.valorConstruccion !== undefined) && (
+                          <div className="pt-2 border-t border-emerald-100 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-600">
+                            {selectedInmueble.datosCatastrales?.valorCatastral !== undefined && (
+                              <span>
+                                Valor catastral:{' '}
+                                <strong className="text-slate-900">
+                                  {selectedInmueble.datosCatastrales.valorCatastral.toLocaleString('es-ES')} €
+                                </strong>
+                              </span>
+                            )}
+                            {selectedInmueble.datosCatastrales?.valorSuelo !== undefined && (
+                              <span>
+                                Suelo:{' '}
+                                <strong className="text-slate-900">
+                                  {selectedInmueble.datosCatastrales.valorSuelo.toLocaleString('es-ES')} €
+                                </strong>
+                              </span>
+                            )}
+                            {selectedInmueble.datosCatastrales?.valorConstruccion !== undefined && (
+                              <span>
+                                Construcción:{' '}
+                                <strong className="text-slate-900">
+                                  {selectedInmueble.datosCatastrales.valorConstruccion.toLocaleString('es-ES')} €
+                                </strong>
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        {(() => {
+                          const amort = calcularAmortizacionAnualOrientativa(selectedInmueble);
+                          if (!amort) return null;
+                          return (
+                            <div className="pt-2 border-t border-emerald-100 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-900">
+                              <span>
+                                <strong>Amortización anual orientativa (3 %):</strong>{' '}
+                                {amort.cuotaAnual3Pct.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
+                                <span className="text-emerald-700"> (base {amort.baseAmortizable.toLocaleString('es-ES')} €)</span>
+                              </span>
+                              <span className="text-[10px] text-slate-500">
+                                Sobre coste de compra; prevalece el mayor frente al valor catastral de construcción.
+                              </span>
+                            </div>
+                          );
+                        })()}
+                        {selectedInmueble.valoracionesAnuales && selectedInmueble.valoracionesAnuales.length > 0 && (
+                          <div className="pt-2 border-t border-slate-100">
+                            <span className="text-[10px] font-semibold text-slate-500 block mb-1">Histórico anual</span>
+                            <div className="flex flex-wrap gap-2">
+                              {[...selectedInmueble.valoracionesAnuales]
+                                .sort((a, b) => b.anio - a.anio)
+                                .map((v) => (
+                                  <span key={v.anio} className="px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-700">
+                                    <strong>{v.anio}:</strong>{' '}
+                                    {v.valorMercado !== undefined ? `${v.valorMercado.toLocaleString('es-ES')} €` : '—'}
+                                    {v.deudaHipoteca ? ` · deuda ${v.deudaHipoteca.toLocaleString('es-ES')} €` : ''}
+                                  </span>
+                                ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     <div className="p-3 bg-white rounded-xl border border-slate-200">
                       <span className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">Certificado Energético</span>
                       <span className="font-semibold text-slate-900 text-xs">
@@ -1490,23 +1651,41 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
               </div>
             </div>
 
-            {onOpenFormalizarModal && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (interestedCandidates.length > 0) {
-                    setSelectedCandidatoParaContrato(interestedCandidates[0].id);
-                  } else if (candidatos.length > 0) {
-                    setSelectedCandidatoParaContrato(candidatos[0].id);
+            <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
+              {onSaveContrato && selectedInmueble && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setModalGestionContrato({
+                      modo: 'HISTORICO',
+                      inmuebleId: selectedInmueble.id,
+                    })
                   }
-                  setShowFormalizarNuevoContratoModal(true);
-                }}
-                className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-xs shrink-0 self-start sm:self-auto"
-              >
-                <FileSignature className="w-4 h-4" />
-                <span>Formalizar Nuevo Contrato</span>
-              </button>
-            )}
+                  className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <History className="w-4 h-4 text-indigo-600" />
+                  <span>+ Añadir contrato anterior</span>
+                </button>
+              )}
+
+              {onOpenFormalizarModal && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (interestedCandidates.length > 0) {
+                      setSelectedCandidatoParaContrato(interestedCandidates[0].id);
+                    } else if (candidatos.length > 0) {
+                      setSelectedCandidatoParaContrato(candidatos[0].id);
+                    }
+                    setShowFormalizarNuevoContratoModal(true);
+                  }}
+                  className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-xs cursor-pointer whitespace-nowrap"
+                >
+                  <FileSignature className="w-4 h-4" />
+                  <span>Formalizar Nuevo Contrato</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Si existe Contrato Vigente */}
@@ -1545,6 +1724,56 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
                       <Edit className="w-3.5 h-3.5" />
                       <span>Ver / Editar Contrato</span>
                     </button>
+                  )}
+
+                  {onSaveContrato && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setModalGestionContrato({
+                            modo: 'EDITAR_FECHAS',
+                            contrato: activeContract,
+                            inmuebleId: selectedInmueble.id,
+                          })
+                        }
+                        className="px-3 py-1.5 bg-blue-50 border border-blue-200 hover:bg-blue-100 text-blue-800 rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                        title="Modificar fecha de inicio o fin y recalcular automáticamente las mensualidades"
+                      >
+                        <Calendar className="w-3.5 h-3.5" />
+                        <span>Editar fechas</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setModalGestionContrato({
+                            modo: 'ACTUALIZAR_RENTA',
+                            contrato: activeContract,
+                            inmuebleId: selectedInmueble.id,
+                          })
+                        }
+                        className="px-3 py-1.5 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-800 rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                        title="Subir o actualizar la renta desde fecha futura sin alterar pagos pasados"
+                      >
+                        <TrendingUp className="w-3.5 h-3.5" />
+                        <span>Subir renta</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setModalGestionContrato({
+                            modo: 'BAJA_REEMPLAZO',
+                            contrato: activeContract,
+                            inmuebleId: selectedInmueble.id,
+                          })
+                        }
+                        className="px-3 py-1.5 bg-amber-50 border border-amber-200 hover:bg-amber-100 text-amber-800 rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                        title="Dar de baja al inquilino saliente (conservando todos sus datos y pagos para Hacienda) y crear nuevo contrato"
+                      >
+                        <UserMinus className="w-3.5 h-3.5" />
+                        <span>Baja / Cambio</span>
+                      </button>
+                    </>
                   )}
 
                   {onRecomercializarInmueble && selectedInmueble && (
@@ -1662,85 +1891,188 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
           )}
 
           {/* Histórico de contratos cerrados / finalizados */}
-          {historicalContracts.length > 0 ? (
-            <div className="space-y-2 pt-1">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                <History className="w-3.5 h-3.5 text-slate-400" />
-                <span>Archivo Histórico de Contratos ({historicalContracts.length})</span>
+          <div className="space-y-2.5 pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                <History className="w-3.5 h-3.5 text-amber-600" />
+                <span>Contratos anteriores / no vigentes ({historicalContracts.length}) — Conservados para Hacienda (AEAT)</span>
               </h4>
+            </div>
 
-              <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden bg-white">
+            {historicalContracts.length > 0 ? (
+              <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl overflow-hidden bg-white">
                 {historicalContracts.map((hist) => {
                   const estadoInfo = getFormalizacionEstadoInfo(hist.estado);
+                  const cobrosHist = (hist.registroCobros || []).filter(
+                    (cb) => cb.estado !== 'ANULADO' && cb.estado !== 'DEVUELTO'
+                  );
+                  const cobrosPagadosHist = cobrosHist.filter(
+                    (cb) =>
+                      cb.estado === 'PAGADO' ||
+                      cb.estado === 'RECIBIDO' ||
+                      cb.estado === 'VERIFICADO' ||
+                      (Number(cb.importeRecibido) || 0) > 0
+                  );
+                  const totalRecibidoHist = cobrosHist.reduce(
+                    (acc, cb) => acc + (Number(cb.importeRecibido) || 0),
+                    0
+                  );
                   return (
-                    <div key={hist.id} className="p-3.5 hover:bg-slate-50/80 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                      <div className="space-y-1">
+                    <div
+                      key={hist.id}
+                      className="p-4 hover:bg-slate-50/80 transition-colors flex flex-col gap-3 text-xs"
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <strong className="text-slate-900 font-bold">{hist.candidatoNombre}</strong>
-                          {hist.candidatoDni && <span className="font-mono text-slate-500 text-[11px]">({hist.candidatoDni})</span>}
+                          <strong className="text-slate-900 font-bold text-sm">
+                            {hist.candidatoNombre}
+                            {hist.cotitularNombre ? ` / ${hist.cotitularNombre}` : ''}
+                          </strong>
                           <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${estadoInfo.badgeClass}`}>
                             {estadoInfo.label}
                           </span>
-                          <span className="text-slate-400 text-[11px] font-mono">• Ref: {hist.id}</span>
+                          <span className="text-slate-400 text-[11px] font-mono">Ref: {hist.id}</span>
                         </div>
 
-                        <div className="flex items-center gap-4 text-slate-500 text-[11px] flex-wrap">
-                          <span className="flex items-center gap-1">
-                            <Calendar className="w-3 h-3 text-slate-400" />
-                            <span>
-                              {formatDate(hist.fechaInicioContrato)} {hist.fechaFinContrato ? `al ${formatDate(hist.fechaFinContrato)}` : ''}
-                            </span>
-                          </span>
-                          <span className="flex items-center gap-1">
-                            <Receipt className="w-3 h-3 text-slate-400" />
-                            <span className="font-semibold text-slate-700">{formatEuro(hist.rentaMensual)} / mes</span>
-                          </span>
-                          <span>Fianza: {formatEuro(hist.fianzaLegalImporte)}</span>
-                          {hist.modalidadAlquiler && (
-                            <span className="text-slate-400">
-                              Modalidad: {hist.modalidadAlquiler === 'habitaciones' ? 'Habitaciones' : 'Vivienda Completa'}
-                            </span>
+                        <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+                          {onSaveContrato && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setModalGestionContrato({
+                                  modo: 'EDITAR_FECHAS',
+                                  contrato: hist,
+                                  inmuebleId: selectedInmueble.id,
+                                })
+                              }
+                              className="px-3 py-1.5 bg-blue-50 border border-blue-200 hover:bg-blue-100 text-blue-800 rounded-lg text-xs font-semibold transition-colors cursor-pointer inline-flex items-center gap-1"
+                              title="Modificar fecha de inicio o fin de este contrato y recalcular los meses abonados o descontados"
+                            >
+                              <Calendar className="w-3.5 h-3.5" />
+                              <span>Editar fechas</span>
+                            </button>
+                          )}
+                          {onOpenFormalizarModal && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const cand = candidatos.find((c) => c.id === hist.candidatoId) || ({
+                                  id: hist.candidatoId,
+                                  nombre: hist.candidatoNombre,
+                                  email: hist.candidatoEmail,
+                                  telefono: hist.candidatoTelefono,
+                                  dni: hist.candidatoDni,
+                                  inmuebleId: selectedInmueble.id,
+                                  estado: 'aprobado',
+                                  puntuacionScoring: 80,
+                                } as unknown as Candidato);
+                                onOpenFormalizarModal(cand, selectedInmueble, hist);
+                              }}
+                              className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                            >
+                              Ver / Editar pagos
+                            </button>
                           )}
                         </div>
                       </div>
 
-                      {onOpenFormalizarModal && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const cand = candidatos.find((c) => c.id === hist.candidatoId) || ({
-                              id: hist.candidatoId,
-                              nombre: hist.candidatoNombre,
-                              email: hist.candidatoEmail,
-                              telefono: hist.candidatoTelefono,
-                              dni: hist.candidatoDni,
-                              inmuebleId: selectedInmueble.id,
-                              estado: 'aprobado',
-                              puntuacionScoring: 80,
-                            } as unknown as Candidato);
-                            onOpenFormalizarModal(cand, selectedInmueble, hist);
-                          }}
-                          className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold self-start sm:self-center transition-colors"
-                        >
-                          Ver Contrato
-                        </button>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-100">
+                        <div>
+                          <span className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">
+                            Inquilino(s)
+                          </span>
+                          <span className="font-semibold text-slate-800 block">
+                            {hist.candidatoNombre}
+                            {hist.candidatoDni ? ` (${hist.candidatoDni})` : ''}
+                          </span>
+                          {hist.cotitularNombre && (
+                            <span className="text-[11px] text-slate-600 block">
+                              Co-titular: {hist.cotitularNombre}
+                              {hist.cotitularDni ? ` (${hist.cotitularDni})` : ''}
+                            </span>
+                          )}
+                          {(hist.candidatoTelefono || hist.candidatoEmail) && (
+                            <span className="text-[11px] text-slate-500 block truncate">
+                              {[hist.candidatoTelefono, hist.candidatoEmail].filter(Boolean).join(' · ')}
+                            </span>
+                          )}
+                        </div>
+
+                        <div>
+                          <span className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">
+                            Fecha inicio / Fecha fin
+                          </span>
+                          <span className="font-semibold text-slate-800 block tabular-nums">
+                            {formatDate(hist.fechaInicioContrato)}
+                          </span>
+                          <span className="text-[11px] text-slate-600 block tabular-nums">
+                            Fin: {hist.fechaFinContrato ? formatDate(hist.fechaFinContrato) : 'No indicada'}
+                          </span>
+                        </div>
+
+                        <div>
+                          <span className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">
+                            Renta y fianza
+                          </span>
+                          <span className="font-semibold text-slate-800 block tabular-nums">
+                            {formatEuro(hist.rentaMensual)} / mes
+                          </span>
+                          <span className="text-[11px] text-slate-600 block tabular-nums">
+                            Fianza: {formatEuro(hist.fianzaLegalImporte)}
+                          </span>
+                        </div>
+
+                        <div>
+                          <span className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">
+                            Cuantía total recibida
+                          </span>
+                          <span className="font-bold text-emerald-700 text-sm block tabular-nums">
+                            {formatEuro(totalRecibidoHist)}
+                          </span>
+                          <span className="text-[11px] text-slate-500 block tabular-nums">
+                            {cobrosPagadosHist.length > 0
+                              ? `${cobrosPagadosHist.length} cobro(s) registrado(s)`
+                              : 'Sin cobros registrados aún'}
+                          </span>
+                        </div>
+                      </div>
+
+                      {hist.motivoBaja && (
+                        <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-lg">
+                          <strong>Motivo de baja:</strong> {hist.motivoBaja}
+                        </p>
                       )}
                     </div>
                   );
                 })}
               </div>
-            </div>
-          ) : (
-            !activeContract && (
-              <div className="text-center py-6 bg-slate-50 rounded-xl border border-dashed border-slate-200">
-                <FileSignature className="w-8 h-8 text-slate-300 mx-auto mb-1.5" />
-                <p className="font-semibold text-slate-700 text-xs">Sin contratos formalizados en este inmueble</p>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  Cuando formalices un contrato con un candidato, quedará registrado permanentemente en la historia de este inmueble.
-                </p>
+            ) : (
+              <div className="p-4 bg-slate-50 rounded-xl border border-dashed border-slate-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div>
+                  <p className="font-semibold text-slate-700">
+                    No hay contratos anteriores registrados en esta vivienda
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Si tuviste inquilinos antes o no se recuperaron al importar, añádelos aquí manualmente con fecha de inicio, fin, cuantía y sus datos para la declaración de la renta.
+                  </p>
+                </div>
+                {onSaveContrato && selectedInmueble && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setModalGestionContrato({
+                        modo: 'HISTORICO',
+                        inmuebleId: selectedInmueble.id,
+                      })
+                    }
+                    className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shrink-0 cursor-pointer whitespace-nowrap"
+                  >
+                    + Añadir contrato anterior
+                  </button>
+                )}
               </div>
-            )
-          )}
+            )}
+          </div>
         </div>
 
         {/* BLOQUE 1: CENTRO OPERATIVO DEL INMUEBLE (resumen + seguros + averías + histórico) */}
@@ -2111,10 +2443,26 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
           const count = candidatos.filter((c) => c.inmuebleId === inm.id).length;
           const df = inm.datosFiscales;
           const hasFiscal = !!(inm.referenciaCatastral || df?.referenciaCatastral || df?.ibanCobro);
-          const propId = inm.propietarioId || inm.propietarioPrincipalId || df?.propietarioPrincipal?.propietarioId;
-          const ownerObj = propId ? propietarios.find((p) => p.id === propId) : null;
-          const propName = ownerObj?.nombre || df?.propietarioPrincipal?.nombre;
+          const propName = etiquetaTitularesDe(inm);
           const activeContratoInm = contratos.find((c) => c.inmuebleId === inm.id && (c.estado === 'FORMALIZADO_ACTIVO' || c.esVigente));
+          const historicosInm = contratos.filter(
+            (c) =>
+              c.inmuebleId === inm.id &&
+              c.id !== activeContratoInm?.id &&
+              (c.esVigente === false || c.estado === 'FINALIZADO' || c.estado === 'RESCINDIDO')
+          );
+          const totalRecibidoHistoricosInm = historicosInm.reduce(
+            (sum, ctr) =>
+              sum +
+              (ctr.registroCobros || []).reduce(
+                (s, cb) =>
+                  cb.estado === 'ANULADO' || cb.estado === 'DEVUELTO'
+                    ? s
+                    : s + (Number(cb.importeRecibido) || 0),
+                0
+              ),
+            0
+          );
 
           return (
             <div
@@ -2234,8 +2582,22 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
                       <span className="truncate">
                         Inquilino:{' '}
                         <strong className="font-bold text-purple-950">
-                          {inm.inquilinoActualNombre || activeContratoInm?.candidatoNombre || 'Arrendatario formalizado'}
+                          {etiquetaInquilinosDe(inm, activeContratoInm)}
                         </strong>
+                      </span>
+                    </div>
+                  )}
+
+                  {historicosInm.length > 0 && (
+                    <div className="px-2.5 py-1.5 bg-amber-50/80 border border-amber-200/80 rounded-xl text-[11px] flex items-center justify-between gap-2 text-amber-900">
+                      <span className="flex items-center gap-1.5 truncate">
+                        <History className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        <span className="truncate">
+                          {historicosInm.length} contrato(s) anterior(es) (AEAT)
+                        </span>
+                      </span>
+                      <span className="font-bold tabular-nums shrink-0">
+                        {formatEuro(totalRecibidoHistoricosInm)}
                       </span>
                     </div>
                   )}
@@ -2636,6 +2998,85 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
                     </div>
                   </div>
 
+                  {/* Datos patrimoniales y base de amortización IRPF */}
+                  <div className="p-3.5 bg-emerald-50/40 border border-emerald-200 rounded-xl space-y-2.5">
+                    <label className="block font-semibold text-emerald-900 text-xs">
+                      Datos patrimoniales y base de amortización
+                    </label>
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                      <div>
+                        <label htmlFor="campo-valor-adquisicion" className="block text-[10px] font-semibold text-slate-600 mb-1">Compra (€)</label>
+                        <input
+                          id="campo-valor-adquisicion"
+                          type="number"
+                          min="0"
+                          step="100"
+                          inputMode="decimal"
+                          placeholder="Ej. 120000"
+                          value={editValorAdquisicion}
+                          onChange={(e) => setEditValorAdquisicion(e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="campo-gastos-compra" className="block text-[10px] font-semibold text-slate-600 mb-1">Gastos compra (€)</label>
+                        <input
+                          id="campo-gastos-compra"
+                          type="number"
+                          min="0"
+                          step="100"
+                          inputMode="decimal"
+                          placeholder="ITP, notaría..."
+                          value={editGastosCompra}
+                          onChange={(e) => setEditGastosCompra(e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="campo-pct-suelo" className="block text-[10px] font-semibold text-slate-600 mb-1">% suelo (IRPF)</label>
+                        <input
+                          id="campo-pct-suelo"
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="0.5"
+                          inputMode="decimal"
+                          placeholder="Ej. 25"
+                          value={editPorcentajeSuelo}
+                          onChange={(e) => setEditPorcentajeSuelo(e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="campo-valoracion-estimada" className="block text-[10px] font-semibold text-slate-600 mb-1">Valor actual (€)</label>
+                        <input
+                          id="campo-valoracion-estimada"
+                          type="number"
+                          min="0"
+                          step="100"
+                          inputMode="decimal"
+                          placeholder="Ej. 170000"
+                          value={editValoracionEstimada}
+                          onChange={(e) => setEditValoracionEstimada(e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono"
+                        />
+                      </div>
+                      <div className="col-span-2 sm:col-span-1">
+                        <label htmlFor="campo-fecha-adquisicion" className="block text-[10px] font-semibold text-slate-600 mb-1">Fecha compra</label>
+                        <input
+                          id="campo-fecha-adquisicion"
+                          type="date"
+                          value={editFechaAdquisicion}
+                          onChange={(e) => setEditFechaAdquisicion(e.target.value)}
+                          className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs"
+                        />
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-emerald-800/90 pt-1">
+                      Para leer estos valores automáticamente desde un recibo de IBI, ve a <strong>Gastos</strong> (o <strong>Ingresos y Gastos</strong>), selecciona categoría <strong>IBI</strong> y sube el PDF o foto del recibo.
+                    </p>
+                  </div>
+
                   {/* FASE 3.5.1 — Detalle catastral para la valoración */}
                   <div className="p-3.5 bg-indigo-50/40 border border-indigo-200 rounded-xl space-y-2.5">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -2696,9 +3137,39 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
                           value={editCatastro.valorCatastral ?? ''}
                           onChange={(e) => setEditCatastro((p) => ({ ...p, valorCatastral: e.target.value === '' ? undefined : Number(e.target.value) }))}
                           className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono"
-
                           inputMode="decimal"
-                           id="campo-valor-catastral"/>
+                          id="campo-valor-catastral"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="campo-valor-suelo" className="block text-[10px] font-semibold text-slate-500 mb-1">Valor suelo (€)</label>
+                        <input
+                          id="campo-valor-suelo"
+                          type="number"
+                          inputMode="decimal"
+                          placeholder="Del IBI"
+                          value={editCatastro.valorSuelo ?? ''}
+                          onChange={(e) => {
+                            const val = e.target.value === '' ? undefined : Number(e.target.value);
+                            setEditCatastro((p) => ({ ...p, valorSuelo: val }));
+                            if (val !== undefined && editCatastro.valorCatastral && editCatastro.valorCatastral > 0) {
+                              setEditPorcentajeSuelo(String(Math.round((val / editCatastro.valorCatastral) * 10000) / 100));
+                            }
+                          }}
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="campo-valor-construccion" className="block text-[10px] font-semibold text-slate-500 mb-1">Valor construcción (€)</label>
+                        <input
+                          id="campo-valor-construccion"
+                          type="number"
+                          inputMode="decimal"
+                          placeholder="Del IBI"
+                          value={editCatastro.valorConstruccion ?? ''}
+                          onChange={(e) => setEditCatastro((p) => ({ ...p, valorConstruccion: e.target.value === '' ? undefined : Number(e.target.value) }))}
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono"
+                        />
                       </div>
                       <div>
                         <label htmlFor="campo-planta" className="block text-[10px] font-semibold text-slate-500 mb-1">Planta</label>
@@ -3829,6 +4300,20 @@ export const InmueblesSection: React.FC<InmueblesSectionProps> = ({
             </form>
           </div>
         </div>
+      )}
+
+      {modalGestionContrato && onSaveContrato && (
+        <GestionContratoHistoricoModal
+          modo={modalGestionContrato.modo}
+          abierto={Boolean(modalGestionContrato)}
+          onCerrar={() => setModalGestionContrato(null)}
+          inmuebles={inmuebles}
+          inmuebleIdInicial={modalGestionContrato.inmuebleId}
+          contrato={modalGestionContrato.contrato}
+          currentUser={currentUser}
+          onGuardarContrato={onSaveContrato}
+          onExito={(msg) => avisarOperacion({ tipo: 'exito', mensaje: msg })}
+        />
       )}
     </div>
   );

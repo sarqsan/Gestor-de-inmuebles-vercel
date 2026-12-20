@@ -36,6 +36,7 @@ import {
   Especialidad,
   ZonaServicio,
   TrabajoProfesional,
+  PresupuestoProfesional,
   Incidencia,
   EstadoTrabajoProfesional,
 } from '../../types';
@@ -47,13 +48,13 @@ import {
 import {
   claveScope,
   subscribeTrabajosProfesionales,
+  subscribePresupuestosProfesionales,
   subscribeIncidencias,
   saveTrabajoProfesionalFirestore,
   saveIncidenciaFirestore,
   type DataAccessScope,
 } from '../../lib/firebase';
 import { DetalleTrabajoProfesionalModal } from '../modals/DetalleTrabajoProfesionalModal';
-import { TrabajoProfesionalModal } from '../modals/TrabajoProfesionalModal';
 import { propsInteraccion } from '../../accesibilidad/interaccion';
 
 interface ProfesionalPortalSectionProps {
@@ -77,17 +78,16 @@ export const ProfesionalPortalSection: React.FC<ProfesionalPortalSectionProps> =
 
   // Real-time Firestore subscriptions for Work Orders and Incidences
   const [trabajos, setTrabajos] = useState<TrabajoProfesional[]>([]);
+  const [presupuestos, setPresupuestos] = useState<PresupuestoProfesional[]>([]);
   const [incidencias, setIncidencias] = useState<Incidencia[]>([]);
   const [filtroEstado, setFiltroEstado] = useState<'TODOS' | 'PENDIENTES' | 'EN_CURSO' | 'FINALIZADOS'>('TODOS');
   const [searchFilter, setSearchFilter] = useState('');
   const [selectedTrabajoForModal, setSelectedTrabajoForModal] = useState<TrabajoProfesional | null>(null);
-  const [showCrearTrabajoModal, setShowCrearTrabajoModal] = useState(false);
   const [selectedPhotoUrl, setSelectedPhotoUrl] = useState<string | null>(null);
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
 
   // BLOQUE 12 · A-01: portal del profesional. Las reglas conceden `list` por
-  // `profesionalId` (trabajos) y `profesionalAsignadoId` (incidencias): antes
-  // se pedía la colección completa y las reglas la denegaban.
+  // `profesionalId` (trabajos/presupuestos) y `profesionalAsignadoId` (incidencias).
   const scope = useMemo<DataAccessScope>(
     () => ({
       tipoPerfil: currentUser.tipoPerfil,
@@ -102,12 +102,16 @@ export const ProfesionalPortalSection: React.FC<ProfesionalPortalSectionProps> =
     const unsubTrabajos = subscribeTrabajosProfesionales((data) => {
       setTrabajos(data || []);
     }, scope);
+    const unsubPresupuestos = subscribePresupuestosProfesionales((data) => {
+      setPresupuestos(data || []);
+    }, scope);
     const unsubIncidencias = subscribeIncidencias((data) => {
       setIncidencias(data || []);
     }, scope);
 
     return () => {
       unsubTrabajos();
+      unsubPresupuestos();
       unsubIncidencias();
     };
   }, [claveDelScope]);
@@ -402,6 +406,18 @@ export const ProfesionalPortalSection: React.FC<ProfesionalPortalSectionProps> =
       <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
         <div className="flex overflow-x-auto border-b border-slate-200 scrollbar-none px-4">
           {[
+            {
+              id: 'incidencias',
+              label: 'Órdenes de Trabajo & Partes',
+              icon: Wrench,
+              count: misTrabajos.length,
+            },
+            {
+              id: 'asignaciones',
+              label: 'Viviendas Asignadas',
+              icon: Home,
+              count: viviendasAsignadas.length,
+            },
             { id: 'ficha', label: 'Mi Ficha y Datos', icon: Building },
             {
               id: 'especialidades',
@@ -410,18 +426,6 @@ export const ProfesionalPortalSection: React.FC<ProfesionalPortalSectionProps> =
               count: selectedEspecialidades.length,
             },
             { id: 'zonas', label: 'Mis Zonas de Cobertura', icon: MapPin, count: zonas.length },
-            {
-              id: 'asignaciones',
-              label: 'Viviendas Asignadas',
-              icon: Home,
-              count: viviendasAsignadas.length,
-            },
-            {
-              id: 'incidencias',
-              label: 'Órdenes de Trabajo & Partes',
-              icon: Wrench,
-              count: misTrabajos.length,
-            },
           ].map((tab: { id: string; label: string; icon: any; count?: number; badge?: string }) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -826,14 +830,6 @@ export const ProfesionalPortalSection: React.FC<ProfesionalPortalSectionProps> =
                       className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-amber-500"
                     />
                   </div>
-
-                  <button
-                    onClick={() => setShowCrearTrabajoModal(true)}
-                    className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-lg shadow-xs flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>+ Nueva Orden</span>
-                  </button>
                 </div>
               </div>
 
@@ -1051,15 +1047,8 @@ export const ProfesionalPortalSection: React.FC<ProfesionalPortalSectionProps> =
                   <p className="text-xs text-slate-500 max-w-md mx-auto">
                     {filtroEstado !== 'TODOS' || searchFilter
                       ? 'No se encontraron resultados con los filtros actuales.'
-                      : 'Crea una orden de trabajo o atiende incidencias asignadas a tu especialidad.'}
+                      : 'Cuando un propietario o administrador te asigne una orden de trabajo o parte, aparecerá aquí.'}
                   </p>
-                  <button
-                    onClick={() => setShowCrearTrabajoModal(true)}
-                    className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow-xs transition-colors cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Crear Orden de Trabajo</span>
-                  </button>
                 </div>
               )}
             </div>
@@ -1075,25 +1064,9 @@ export const ProfesionalPortalSection: React.FC<ProfesionalPortalSectionProps> =
           trabajo={selectedTrabajoForModal}
           inmueble={inmuebles.find((inm) => inm.id === selectedTrabajoForModal.inmuebleId) || null}
           profesionales={profesional ? [profesional] : []}
-          presupuestos={[]}
+          presupuestos={presupuestos}
           currentUser={currentUser}
           incidenciaVinculada={incidencias.find((inc) => inc.id === selectedTrabajoForModal.incidenciaId) || null}
-        />
-      )}
-
-      {/* Modal: Crear Nueva Orden de Trabajo */}
-      {showCrearTrabajoModal && (
-        <TrabajoProfesionalModal
-          isOpen={true}
-          onClose={() => setShowCrearTrabajoModal(false)}
-          inmuebles={inmuebles}
-          incidencias={incidencias}
-          profesionales={profesional ? [profesional] : []}
-          currentUser={currentUser}
-          profesionalPreseleccionadoId={profesional?.id}
-          onSaveSuccess={() => {
-            setShowCrearTrabajoModal(false);
-          }}
         />
       )}
 

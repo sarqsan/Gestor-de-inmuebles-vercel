@@ -1,8 +1,24 @@
 import { inmueblesOperativos } from '../../utils/bajaPatrimonialInmueble';
 import { FIREBASE_PROYECTO_ID } from '../../lib/entornoFirebase';
 import React, { useState, useRef } from 'react';
-import { UserProfile, Candidato, Inmueble } from '../../types';
+import {
+  UserProfile,
+  Candidato,
+  Inmueble,
+  UsuarioApp,
+  ContratoFormalizacion,
+  SolicitudAlquiler,
+  SolicitudDocumentacion,
+  InvitacionVisita,
+  SolicitudSeguroImpago,
+  PolizaSeguro,
+  SolicitudBorradoRGPD,
+} from '../../types';
 import { ImportExportPanel } from './ImportExportPanel';
+import { DerechosPrivacidadCard } from '../privacidad/DerechosPrivacidadCard';
+import { RetencionCandidatosPanel } from '../privacidad/RetencionCandidatosPanel';
+import type { RelacionesCandidato } from '../../privacidad/retencionRGPD';
+import type { PerfilPrivacidad } from '../../privacidad/politicaPrivacidad';
 import {
   User,
   Settings,
@@ -26,20 +42,38 @@ import {
 
 interface ConfiguracionSectionProps {
   userProfile: UserProfile;
+  currentUser?: UsuarioApp | null;
   candidatos?: Candidato[];
   inmuebles?: Inmueble[];
+  contratos?: ContratoFormalizacion[];
+  solicitudes?: SolicitudAlquiler[];
+  solicitudesDoc?: SolicitudDocumentacion[];
+  invitaciones?: InvitacionVisita[];
+  solicitudesSeguro?: SolicitudSeguroImpago[];
+  polizas?: PolizaSeguro[];
   onUpdateProfile: (updated: UserProfile) => void;
   onImportData?: (importedData: { candidatos?: Candidato[]; inmuebles?: Inmueble[] }) => void;
   onOpenConfigAseguradoras?: () => void;
+  onPurgarCandidato?: (candidateId: string, relaciones: RelacionesCandidato) => Promise<void> | void;
+  onSolicitudRGPDActualizada?: (solicitud: SolicitudBorradoRGPD) => void;
 }
 
 export const ConfiguracionSection: React.FC<ConfiguracionSectionProps> = ({
   userProfile,
+  currentUser,
   candidatos = [],
   inmuebles = [],
+  contratos = [],
+  solicitudes = [],
+  solicitudesDoc = [],
+  invitaciones = [],
+  solicitudesSeguro = [],
+  polizas = [],
   onUpdateProfile,
   onImportData,
   onOpenConfigAseguradoras,
+  onPurgarCandidato,
+  onSolicitudRGPDActualizada,
 }) => {
   const [formData, setFormData] = useState({ ...userProfile });
   const [saved, setSaved] = useState(false);
@@ -118,6 +152,43 @@ export const ConfiguracionSection: React.FC<ConfiguracionSectionProps> = ({
           <Settings className="w-5 h-5" />
         </div>
       </div>
+
+      {/* Derechos de Privacidad RGPD (descarga JSON y solicitud de supresión) */}
+      {currentUser && (
+        <DerechosPrivacidadCard
+          usuario={currentUser}
+          perfil={
+            (currentUser.tipoPerfil === 'PROPIETARIO'
+              ? 'PROPIETARIO'
+              : currentUser.tipoPerfil === 'PROFESIONAL'
+              ? 'PROFESIONAL'
+              : 'GENERAL') as PerfilPrivacidad
+          }
+          extrasExportacion={{
+            inmuebles,
+            candidatos,
+            contratos,
+            polizas,
+          }}
+          onSolicitudActualizada={onSolicitudRGPDActualizada}
+        />
+      )}
+
+      {/* Retención y limpieza de candidatos no seleccionados (Propietarios y Admin) */}
+      {onPurgarCandidato &&
+        (!currentUser ||
+          currentUser.tipoPerfil === 'PROPIETARIO' ||
+          currentUser.tipoPerfil === 'ADMINISTRADOR') && (
+          <RetencionCandidatosPanel
+            candidatos={candidatos}
+            contratos={contratos}
+            solicitudes={solicitudes}
+            solicitudesDoc={solicitudesDoc}
+            invitaciones={invitaciones}
+            solicitudesSeguro={solicitudesSeguro}
+            onPurgarCandidato={onPurgarCandidato}
+          />
+        )}
 
       <form onSubmit={handleSubmit} className="space-y-6">
         {/* User profile card */}

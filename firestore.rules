@@ -176,7 +176,8 @@ service cloud.firestore {
     }
 
     function myProfId() {
-      return me().profesionalId;
+      return ('profesionalId' in me() && me().profesionalId is string && me().profesionalId.size() > 0)
+        ? me().profesionalId : '__NO_PROFESIONAL__';
     }
 
     // El profesional sólo puede ver una incidencia que le haya sido asignada
@@ -188,11 +189,12 @@ service cloud.firestore {
     }
 
     function myPropId() {
-      return me().propietarioId;
+      return ('propietarioId' in me() && me().propietarioId is string && me().propietarioId.size() > 0)
+        ? me().propietarioId : '__NO_PROPIETARIO__';
     }
 
     function myInmuebleIds() {
-      return me().inmuebleIds;
+      return ('inmuebleIds' in me() && me().inmuebleIds is list) ? me().inmuebleIds : [];
     }
 
     function ownsPropietario(pid) {
@@ -306,6 +308,37 @@ service cloud.firestore {
       return esAdminInmuebles() || (activeUser() && inmuebleId is string
         && (pidEnAmbitoEscritura(pidDelInmuebleAmbito(inmuebleId))
           || inmuebleParcialIndexado(pidDelInmuebleAmbito(inmuebleId), inmuebleId, true)));
+    }
+    // Ámbito derivado para inventario, historial y habitaciones (donde el cliente
+    // consulta con `where('inmuebleId', '==', inmuebleId)` y el documento puede
+    // no llevar `propietarioId` o pertenecer a cotitulares / carteras).
+    function inmuebleEnAmbitoDependienteLectura(inmuebleId) {
+      return esAdminInmuebles() || (
+        activeUser() && inmuebleId is string && inmuebleId.size() > 0 && (
+          inmuebleAutorizadoExplicito(inmuebleId) || (
+            exists(/databases/$(database)/documents/inmuebles/$(inmuebleId)) && (
+              inmuebleEsMio(get(/databases/$(database)/documents/inmuebles/$(inmuebleId)).data)
+              || inmuebleEnCarteraGestionada(get(/databases/$(database)/documents/inmuebles/$(inmuebleId)).data)
+              || ('propietarioId' in get(/databases/$(database)/documents/inmuebles/$(inmuebleId)).data
+                  && inmuebleParcialIndexado(get(/databases/$(database)/documents/inmuebles/$(inmuebleId)).data.propietarioId, inmuebleId, false))
+            )
+          )
+        )
+      );
+    }
+    function inmuebleEnAmbitoDependienteEscritura(inmuebleId) {
+      return esAdminInmuebles() || (
+        activeUser() && inmuebleId is string && inmuebleId.size() > 0 && (
+          canReachInmuebleId(inmuebleId) || (
+            exists(/databases/$(database)/documents/inmuebles/$(inmuebleId)) && (
+              inmuebleEsMio(get(/databases/$(database)/documents/inmuebles/$(inmuebleId)).data)
+              || inmuebleEnCarteraEscritura(get(/databases/$(database)/documents/inmuebles/$(inmuebleId)).data)
+              || ('propietarioId' in get(/databases/$(database)/documents/inmuebles/$(inmuebleId)).data
+                  && inmuebleParcialIndexado(get(/databases/$(database)/documents/inmuebles/$(inmuebleId)).data.propietarioId, inmuebleId, true))
+            )
+          )
+        )
+      );
     }
     function pidDelContratoAmbito(contratoId) {
       return get(/databases/$(database)/documents/contratos_formalizacion/$(contratoId)).data.propietarioId;
@@ -930,7 +963,7 @@ service cloud.firestore {
         || inmuebleEsMio(resource.data)
         || inmuebleAutorizadoExplicito(inmuebleId)
         || inmuebleEnCarteraGestionada(resource.data)
-        || inmuebleParcialIndexado(resource.data.propietarioId, inmuebleId, false)
+        || ('propietarioId' in resource.data && inmuebleParcialIndexado(resource.data.propietarioId, inmuebleId, false))
         || (isTenant() && (
           tenantVeContratos(campoListaActual('contratoIdsAutorizados'))
           || ('contratoActivoId' in resource.data && tenantTieneContrato(resource.data.contratoActivoId))
@@ -994,9 +1027,10 @@ service cloud.firestore {
       allow update: if isMasterAdmin()
         || (inmuebleEnCarteraEscritura(existing()) && titularidadInalterada()
           && (!('gestionesPorPropietario' in me()) || mismoCampoOpcional('contratoActivoId')))
-        || (inmuebleParcialIndexado(existing().propietarioId, inmuebleId, true) && titularidadInalterada()
+        || ('propietarioId' in existing() && inmuebleParcialIndexado(existing().propietarioId, inmuebleId, true) && titularidadInalterada()
           && (('contratoActivoId' in existing() ? existing().contratoActivoId : '') == ('contratoActivoId' in incoming() ? incoming().contratoActivoId : '')))
         || (isPropietarioRole() && soyTitularActual() && propietarioCanonicoInalterado() && (titularidadInalterada() || sigoSiendoTitular()))
+        || (isPropietarioRole() && 'titularesIds' in existing() && existing().titularesIds is list && existing().titularesIds.hasAny([myPropId()]) && titularidadInalterada() && mismoCampoOpcional('titularesIds'))
         || (isPropietarioRole() && canReachInmuebleId(inmuebleId) && titularidadInalterada());
       allow delete: if isMasterAdmin();
 
@@ -1168,10 +1202,34 @@ service cloud.firestore {
           && datosInmuebleTitularidad(inmId).titularesIds.hasAny([myPropId()]);
       }
       function puedoLeerTitularidadDe(inmId) {
-        return esAdminInmuebles() || ambitoPorInmuebleLectura(inmId) || soyCotitularDelInmueble(inmId);
+        return esAdminInmuebles()
+          || (activeUser() && inmId is string && inmId.size() > 0
+            && exists(/databases/$(database)/documents/inmuebles/$(inmId)) && (
+              (isPropietarioRole() && (
+                ('propietarioId' in datosInmuebleTitularidad(inmId) && datosInmuebleTitularidad(inmId).propietarioId == myPropId()) ||
+                ('propietarioPrincipalId' in datosInmuebleTitularidad(inmId) && datosInmuebleTitularidad(inmId).propietarioPrincipalId == myPropId())
+              ))
+              || inmuebleEnCarteraGestionada(datosInmuebleTitularidad(inmId))
+              || ('propietarioId' in datosInmuebleTitularidad(inmId)
+                  && inmuebleParcialIndexado(datosInmuebleTitularidad(inmId).propietarioId, inmId, false))
+            ))
+          || soyCotitularDelInmueble(inmId);
       }
       function puedoEscribirTitularidadDe(inmId) {
-        return esAdminInmuebles() || ambitoPorInmuebleEscritura(inmId);
+        return esAdminInmuebles()
+          || (activeUser() && inmId is string && inmId.size() > 0 && (
+            canReachInmuebleId(inmId) || (
+              exists(/databases/$(database)/documents/inmuebles/$(inmId)) && (
+                (isPropietarioRole() && (
+                  ('propietarioId' in datosInmuebleTitularidad(inmId) && datosInmuebleTitularidad(inmId).propietarioId == myPropId()) ||
+                  ('propietarioPrincipalId' in datosInmuebleTitularidad(inmId) && datosInmuebleTitularidad(inmId).propietarioPrincipalId == myPropId())
+                ))
+                || inmuebleEnCarteraEscritura(datosInmuebleTitularidad(inmId))
+                || ('propietarioId' in datosInmuebleTitularidad(inmId)
+                    && inmuebleParcialIndexado(datosInmuebleTitularidad(inmId).propietarioId, inmId, true))
+              )
+            )
+          ));
       }
       // La clave es la IDENTIDAD del documento: inmuebleId+propietarioId deben
       // coincidir con el id. Impide reescribir la relación "por detrás".
@@ -1181,8 +1239,7 @@ service cloud.firestore {
       }
       function camposInmutables(d, previo) {
         return d.inmuebleId == previo.inmuebleId && d.propietarioId == previo.propietarioId
-          && ('id' in d ? d.id : titularidadId) == ('id' in previo ? previo.id : titularidadId)
-          && ('fechaInicio' in d ? d.fechaInicio : '') == ('fechaInicio' in previo ? previo.fechaInicio : '');
+          && ('id' in d ? d.id : titularidadId) == ('id' in previo ? previo.id : titularidadId);
       }
       // `null` = PENDIENTE (nunca se inventa un porcentaje).
       function porcentajeValido(d) {
@@ -1778,62 +1835,72 @@ service cloud.firestore {
     // Aislados estrictamente por inmueble/propietario.
     // =========================================================================
     match /inventario_inmuebles/{inventarioId} {
-      // D2 (H-fuga): `allow list: if isMasterAdmin() || isPropietarioRole()`
-      // exponía el inventario de TODAS las carteras a cualquier propietario.
-      // El list queda acotado al mismo ámbito que el get (titularidad por
-      // propietarioId o membresía explícita por inmuebleIds): las consultas
-      // `where('inmuebleId','==', id)` del cliente siguen demostrables y los
-      // documentos fuera del ámbito quedan excluidos (fail-closed).
-      allow get: if isMasterAdmin() || (isPropietarioRole() && (
-        ('propietarioId' in existing() && existing().propietarioId == myPropId()) ||
-        ('inmuebleId' in existing() && myInmuebleIds().hasAny([existing().inmuebleId]))
-      ));
-      allow list: if isMasterAdmin() || (isPropietarioRole() && (
-        ('propietarioId' in resource.data && resource.data.propietarioId == myPropId()) ||
-        ('inmuebleId' in resource.data && myInmuebleIds().hasAny([resource.data.inmuebleId]))
-      ));
-      allow create: if isMasterAdmin() || (
-        isPropietarioRole()
-        && incoming().keys().hasAll(['inmuebleId', 'nombre', 'categoria', 'estado'])
-        && (
-          myInmuebleIds().hasAny([incoming().inmuebleId]) ||
-          ('propietarioId' in incoming() && incoming().propietarioId == myPropId())
-        )
-      );
-      allow update: if isMasterAdmin() || (
-        isPropietarioRole()
-        && (
+      // D2 (H-fuga): el list queda acotado al mismo ámbito que el get
+      // (administración, titularidad directa por propietarioId, inmuebleIds o
+      // ámbito derivado del inmueble padre vía where('inmuebleId','==', id)).
+      allow get: if esAdminInmuebles()
+        || (isPropietarioRole() && (
           ('propietarioId' in existing() && existing().propietarioId == myPropId()) ||
           ('inmuebleId' in existing() && myInmuebleIds().hasAny([existing().inmuebleId]))
+        ))
+        || ('inmuebleId' in existing() && inmuebleEnAmbitoDependienteLectura(existing().inmuebleId));
+      allow list: if esAdminInmuebles()
+        || (isPropietarioRole() && (
+          ('propietarioId' in resource.data && resource.data.propietarioId == myPropId()) ||
+          ('inmuebleId' in resource.data && myInmuebleIds().hasAny([resource.data.inmuebleId]))
+        ))
+        || ('inmuebleId' in resource.data && inmuebleEnAmbitoDependienteLectura(resource.data.inmuebleId));
+      allow create: if esAdminInmuebles() || (
+        incoming().keys().hasAll(['inmuebleId', 'nombre', 'categoria', 'estado'])
+        && (
+          (isPropietarioRole() && (
+            myInmuebleIds().hasAny([incoming().inmuebleId]) ||
+            ('propietarioId' in incoming() && incoming().propietarioId == myPropId())
+          ))
+          || inmuebleEnAmbitoDependienteEscritura(incoming().inmuebleId)
+        )
+      );
+      allow update: if esAdminInmuebles() || (
+        (
+          (isPropietarioRole() && (
+            ('propietarioId' in existing() && existing().propietarioId == myPropId()) ||
+            ('inmuebleId' in existing() && myInmuebleIds().hasAny([existing().inmuebleId]))
+          ))
+          || ('inmuebleId' in existing() && inmuebleEnAmbitoDependienteEscritura(existing().inmuebleId))
         )
         && incoming().inmuebleId == existing().inmuebleId
         && (!('propietarioId' in incoming()) || !('propietarioId' in existing()) || incoming().propietarioId == existing().propietarioId)
       );
-      allow delete: if isMasterAdmin() || (
-        isPropietarioRole()
-        && (
+      allow delete: if esAdminInmuebles() || (
+        isPropietarioRole() && (
           ('propietarioId' in existing() && existing().propietarioId == myPropId()) ||
           ('inmuebleId' in existing() && myInmuebleIds().hasAny([existing().inmuebleId]))
         )
-      );
+      ) || ('inmuebleId' in existing() && inmuebleEnAmbitoDependienteEscritura(existing().inmuebleId));
     }
 
     match /inventario_historial/{histId} {
       // D2 (H-fuga): mismo endurecimiento que inventario_inmuebles.
-      allow get: if isMasterAdmin() || (isPropietarioRole() && (
-        ('propietarioId' in existing() && existing().propietarioId == myPropId()) ||
-        ('inmuebleId' in existing() && myInmuebleIds().hasAny([existing().inmuebleId]))
-      ));
-      allow list: if isMasterAdmin() || (isPropietarioRole() && (
-        ('propietarioId' in resource.data && resource.data.propietarioId == myPropId()) ||
-        ('inmuebleId' in resource.data && myInmuebleIds().hasAny([resource.data.inmuebleId]))
-      ));
-      allow create: if isMasterAdmin() || (
-        isPropietarioRole()
-        && 'inmuebleId' in incoming()
+      allow get: if esAdminInmuebles()
+        || (isPropietarioRole() && (
+          ('propietarioId' in existing() && existing().propietarioId == myPropId()) ||
+          ('inmuebleId' in existing() && myInmuebleIds().hasAny([existing().inmuebleId]))
+        ))
+        || ('inmuebleId' in existing() && inmuebleEnAmbitoDependienteLectura(existing().inmuebleId));
+      allow list: if esAdminInmuebles()
+        || (isPropietarioRole() && (
+          ('propietarioId' in resource.data && resource.data.propietarioId == myPropId()) ||
+          ('inmuebleId' in resource.data && myInmuebleIds().hasAny([resource.data.inmuebleId]))
+        ))
+        || ('inmuebleId' in resource.data && inmuebleEnAmbitoDependienteLectura(resource.data.inmuebleId));
+      allow create: if esAdminInmuebles() || (
+        'inmuebleId' in incoming()
         && (
-          myInmuebleIds().hasAny([incoming().inmuebleId]) ||
-          ('propietarioId' in incoming() && incoming().propietarioId == myPropId())
+          (isPropietarioRole() && (
+            myInmuebleIds().hasAny([incoming().inmuebleId]) ||
+            ('propietarioId' in incoming() && incoming().propietarioId == myPropId())
+          ))
+          || inmuebleEnAmbitoDependienteEscritura(incoming().inmuebleId)
         )
       );
       allow update, delete: if false;
@@ -1852,44 +1919,55 @@ service cloud.firestore {
           && inmuebleParcialIndexado(d.propietarioId, d.inmuebleId, escritura);
       }
       // D2 (H-fuga): mismo endurecimiento que inventario_inmuebles.
-      allow get: if isMasterAdmin() || habitacionParcialCoherente(existing(), false) || (isPropietarioRole() && (
-        ('propietarioId' in existing() && existing().propietarioId == myPropId()) ||
-        ('inmuebleId' in existing() && myInmuebleIds().hasAny([existing().inmuebleId]))
-      ));
-      allow list: if isMasterAdmin() || habitacionParcialCoherente(resource.data, false) || (isPropietarioRole() && (
-        ('propietarioId' in resource.data && resource.data.propietarioId == myPropId()) ||
-        ('inmuebleId' in resource.data && myInmuebleIds().hasAny([resource.data.inmuebleId]))
-      ));
-      allow create: if isMasterAdmin() || (habitacionParcialCoherente(incoming(), true) && incoming().id == habitacionId) || (
-        isPropietarioRole()
-        && incoming().keys().hasAll(['inmuebleId', 'nombre', 'estado'])
-        && (
-          myInmuebleIds().hasAny([incoming().inmuebleId]) ||
-          ('propietarioId' in incoming() && incoming().propietarioId == myPropId())
-        )
-      );
-      allow update: if isMasterAdmin() || (
+      allow get: if esAdminInmuebles()
+        || habitacionParcialCoherente(existing(), false)
+        || (isPropietarioRole() && (
+          ('propietarioId' in existing() && existing().propietarioId == myPropId()) ||
+          ('inmuebleId' in existing() && myInmuebleIds().hasAny([existing().inmuebleId]))
+        ))
+        || ('inmuebleId' in existing() && inmuebleEnAmbitoDependienteLectura(existing().inmuebleId));
+      allow list: if esAdminInmuebles()
+        || habitacionParcialCoherente(resource.data, false)
+        || (isPropietarioRole() && (
+          ('propietarioId' in resource.data && resource.data.propietarioId == myPropId()) ||
+          ('inmuebleId' in resource.data && myInmuebleIds().hasAny([resource.data.inmuebleId]))
+        ))
+        || ('inmuebleId' in resource.data && inmuebleEnAmbitoDependienteLectura(resource.data.inmuebleId));
+      allow create: if esAdminInmuebles()
+        || (habitacionParcialCoherente(incoming(), true) && incoming().id == habitacionId)
+        || (
+          incoming().keys().hasAll(['inmuebleId', 'nombre', 'estado'])
+          && (
+            (isPropietarioRole() && (
+              myInmuebleIds().hasAny([incoming().inmuebleId]) ||
+              ('propietarioId' in incoming() && incoming().propietarioId == myPropId())
+            ))
+            || inmuebleEnAmbitoDependienteEscritura(incoming().inmuebleId)
+          )
+        );
+      allow update: if esAdminInmuebles() || (
         habitacionParcialCoherente(existing(), true)
         && habitacionParcialCoherente(incoming(), true)
         && existing().id == habitacionId && incoming().id == existing().id
         && incoming().inmuebleId == existing().inmuebleId
         && incoming().propietarioId == existing().propietarioId
       ) || (
-        isPropietarioRole()
-        && (
-          ('propietarioId' in existing() && existing().propietarioId == myPropId()) ||
-          ('inmuebleId' in existing() && myInmuebleIds().hasAny([existing().inmuebleId]))
+        (
+          (isPropietarioRole() && (
+            ('propietarioId' in existing() && existing().propietarioId == myPropId()) ||
+            ('inmuebleId' in existing() && myInmuebleIds().hasAny([existing().inmuebleId]))
+          ))
+          || ('inmuebleId' in existing() && inmuebleEnAmbitoDependienteEscritura(existing().inmuebleId))
         )
         && incoming().inmuebleId == existing().inmuebleId
         && (!('propietarioId' in incoming()) || !('propietarioId' in existing()) || incoming().propietarioId == existing().propietarioId)
       );
-      allow delete: if isMasterAdmin() || (
-        isPropietarioRole()
-        && (
+      allow delete: if esAdminInmuebles() || (
+        isPropietarioRole() && (
           ('propietarioId' in existing() && existing().propietarioId == myPropId()) ||
           ('inmuebleId' in existing() && myInmuebleIds().hasAny([existing().inmuebleId]))
         )
-      );
+      ) || ('inmuebleId' in existing() && inmuebleEnAmbitoDependienteEscritura(existing().inmuebleId));
     }
 
     // =========================================================================

@@ -75,10 +75,13 @@ export const PortalMensajes: React.FC<Props> = ({ usuario, contrato, mensajes, o
 
   return (
     <div className="flex flex-col" style={{ minHeight: '60vh' }}>
+      <p className="text-[11px] text-slate-500 bg-white border border-slate-200 rounded-xl px-3 py-2 mb-3">
+        Canal directo con tu propietario sobre pagos, renovaciones de contrato o incidencias.
+      </p>
       <div className="flex-1 space-y-2 pb-2">
         {mensajes.length === 0 && (
           <p className="text-center text-sm text-slate-500 py-8">
-            Aún no hay mensajes. Escríbenos lo que necesites.
+            Aún no hay mensajes. Escribe a tu propietario lo que necesites.
           </p>
         )}
         {mensajes.map((m) => {

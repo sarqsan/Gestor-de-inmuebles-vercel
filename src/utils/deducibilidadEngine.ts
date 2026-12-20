@@ -118,3 +118,34 @@ export function clasificarGastosDeducibilidad(gastos: Gasto[]): {
 
   return { deducibles, noDeducibles, totalDeducible, totalNoDeducible };
 }
+
+/**
+ * Estimación orientativa de la amortización fiscal anual de construcción (3 %
+ * sobre el coste de adquisición + gastos de compra, excluido el suelo;
+ * Art. 23.1.b LIRPF). Devuelve `null` si faltan datos base para no inventar.
+ */
+export function calcularAmortizacionAnualOrientativa(inmueble: {
+  valorAdquisicion?: number;
+  gastosCompra?: number;
+  porcentajeSuelo?: number;
+}): { baseAmortizable: number; cuotaAnual3Pct: number } | null {
+  const compra = inmueble.valorAdquisicion;
+  const pctSuelo = inmueble.porcentajeSuelo;
+  if (
+    typeof compra !== 'number' ||
+    !Number.isFinite(compra) ||
+    compra <= 0 ||
+    typeof pctSuelo !== 'number' ||
+    !Number.isFinite(pctSuelo) ||
+    pctSuelo < 0 ||
+    pctSuelo >= 100
+  ) {
+    return null;
+  }
+  const gastos = typeof inmueble.gastosCompra === 'number' && Number.isFinite(inmueble.gastosCompra) && inmueble.gastosCompra > 0
+    ? inmueble.gastosCompra
+    : 0;
+  const baseAmortizable = Math.round((compra + gastos) * (1 - pctSuelo / 100) * 100) / 100;
+  const cuotaAnual3Pct = Math.round(baseAmortizable * 0.03 * 100) / 100;
+  return { baseAmortizable, cuotaAnual3Pct };
+}

@@ -115,7 +115,7 @@ export const FinanciacionSection: React.FC<FinanciacionSectionProps> = ({
             <Landmark className="w-5 h-5 text-blue-600" /> Financiación Hipotecaria
           </h2>
           <p className="text-sm text-slate-500 mt-1">
-            Préstamos, LTV, cuadros de amortización y simulaciones. Sin credenciales ni conexión bancaria.
+            Préstamos, hipotecas, cuotas y calendario de amortización (registro manual sin conexión bancaria).
           </p>
         </div>
         <button
@@ -130,7 +130,7 @@ export const FinanciacionSection: React.FC<FinanciacionSectionProps> = ({
         <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center text-slate-500">
           <Banknote className="w-8 h-8 mx-auto text-slate-300 mb-3" />
           <p className="font-medium text-slate-600">No hay financiaciones registradas.</p>
-          <p className="text-sm mt-1">Crea la primera para ver LTV y cuadro de amortización.</p>
+          <p className="text-sm mt-1">Crea la primera para ver el porcentaje financiado y el cuadro de amortización.</p>
         </div>
       )}
 
@@ -151,7 +151,7 @@ export const FinanciacionSection: React.FC<FinanciacionSectionProps> = ({
                   <p className="text-sm text-slate-500">{inm?.direccion || fin.inmuebleId}</p>
                 </div>
                 <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                  LTV {fin.ltv.toFixed(2)}%
+                  {fin.ltv.toFixed(1)}% financiado
                 </span>
               </div>
               <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
@@ -430,7 +430,7 @@ function FormularioFinanciacion({ inmuebles, propietarios, currentUser, onClose,
 
       <div className="mt-4 flex items-center gap-4 flex-wrap">
         <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-2 text-sm font-semibold text-blue-700">
-          LTV previsto: {String(ltvPreview)}%
+          Porcentaje financiado previsto: {String(ltvPreview)}%
         </div>
         {error && <div className="text-rose-600 text-sm font-medium">{error}</div>}
       </div>
@@ -553,7 +553,7 @@ function DetalleFinanciacion({
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
           <Stat icon={<Euro className="w-4 h-4" />} label="Financiado" value={euro2(fin.importeFinanciado)} />
-          <Stat icon={<Percent className="w-4 h-4" />} label="LTV" value={`${fin.ltv.toFixed(2)}%`} />
+          <Stat icon={<Percent className="w-4 h-4" />} label="% financiado" value={`${fin.ltv.toFixed(2)}%`} />
           <Stat icon={<Calculator className="w-4 h-4" />} label="Intereses totales" value={euro2(resumen.totalIntereses)} />
           <Stat icon={<TrendingDown className="w-4 h-4" />} label="Pendiente" value={euro2(coste.capitalPendiente)} />
         </div>

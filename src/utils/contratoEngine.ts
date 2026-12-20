@@ -410,8 +410,17 @@ export function generarTextoContratoLAU(contrato: ContratoFormalizacion): string
     ? `\nY D./Dña. ${contrato.segundoPropietarioNombre}, mayor de edad, con DNI/NIF ${contrato.segundoPropietarioDni || '---'}, y con domicilio a efectos de notificaciones en ${contrato.segundoPropietarioDireccion || contrato.propietarioDireccion}${contrato.segundoPropietarioTelefono ? `, teléfono ${contrato.segundoPropietarioTelefono}` : ''}${contrato.segundoPropietarioEmail ? ` y email ${contrato.segundoPropietarioEmail}` : ''}, interviniendo como copropietario/a arrendador/a solidario/a.`
     : '';
 
-  return `CONTRATO DE ARRENDAMIENTO DE VIVIENDA HABITUAL
-Sometido a la Ley 29/1994, de 24 de noviembre, de Arrendamientos Urbanos (LAU)
+  const esHabitacion =
+    contrato.modalidadAlquiler === 'habitaciones' || contrato.modalidadContractual === 'HABITACION';
+  const tituloContrato = esHabitacion
+    ? 'CONTRATO DE ARRENDAMIENTO DE HABITACIÓN'
+    : 'CONTRATO DE ARRENDAMIENTO DE VIVIENDA HABITUAL';
+  const subtituloLegal = esHabitacion
+    ? 'Sometido a la voluntad de las partes y subsidiariamente al Código Civil (Art. 1542 y ss.)'
+    : 'Sometido a la Ley 29/1994, de 24 de noviembre, de Arrendamientos Urbanos (LAU)';
+
+  return `${tituloContrato}
+${subtituloLegal}
 
 En ${contrato.inmuebleCiudad}, a ${contrato.fechaInicioContrato}
 
@@ -437,15 +446,27 @@ EXPONEN
 
 I.- Que la PARTE ARRENDADORA es propietaria de la finca urbana sita en ${contrato.inmuebleDireccion}, ${contrato.inmuebleCiudad} (C.P. ${contrato.inmuebleCodigoPostal || '---'}), con Referencia Catastral ${contrato.inmuebleReferenciaCatastral || '---'}, que dispone de una superficie construida aproximada de ${contrato.inmuebleSuperficieM2 || 75} m² y ${contrato.inmuebleHabitaciones || 2} dormitorios.
 
-II.- Que interesando a la PARTE ARRENDATARIA tomar en arrendamiento dicho inmueble para destinarlo exclusivamente a su VIVIENDA PERMANENTE Y HABITUAL, ambas partes convienen las siguientes:
+II.- ${
+    esHabitacion
+      ? `Que interesando a la PARTE ARRENDATARIA tomar en arrendamiento UNA HABITACIÓN (${contrato.habitacionId ? `ID ${contrato.habitacionId}` : 'a concretar en anexo'}) con derecho de uso compartido de las zonas comunes de la vivienda descrita, ambas partes convienen las siguientes:`
+      : 'Que interesando a la PARTE ARRENDATARIA tomar en arrendamiento dicho inmueble para destinarlo exclusivamente a su VIVIENDA PERMANENTE Y HABITUAL, ambas partes convienen las siguientes:'
+  }
 
 ESTIPULACIONES
 
 PRIMERA.- OBJETO Y DESTINO.
-La PARTE ARRENDADORA cede en arrendamiento a la PARTE ARRENDATARIA la vivienda descrita en el Expositivo I. La vivienda se destinará exclusivamente a satisfacer la necesidad permanente de vivienda del arrendatario y su unidad familiar, no pudiendo destinarse a ningún otro uso sin el consentimiento previo y por escrito del arrendador.
+${
+    esHabitacion
+      ? `La PARTE ARRENDADORA cede en arrendamiento de uso privativo una habitación dentro de la vivienda descrita en el Expositivo I, junto con el derecho de uso compartido de cocina, baño/s y zonas comunes. La habitación arrendada tiene carácter individual y no puede cederse ni subarrendarse sin consentimiento previo por escrito del arrendador.`
+      : 'La PARTE ARRENDADORA cede en arrendamiento a la PARTE ARRENDATARIA la vivienda descrita en el Expositivo I. La vivienda se destinará exclusivamente a satisfacer la necesidad permanente de vivienda del arrendatario y su unidad familiar, no pudiendo destinarse a ningún otro uso sin el consentimiento previo y por escrito del arrendador.'
+  }
 
 SEGUNDA.- DURACIÓN Y PRÓRROGAS.
-El plazo de duración del presente contrato se fija en UN AÑO, con efectos desde el día ${contrato.fechaInicioContrato}. Llegado el día del vencimiento del contrato, éste se prorrogará obligatoriamente por plazos anuales hasta que el arrendamiento alcance una duración mínima de cinco años (o siete años si el arrendador fuese persona jurídica), de conformidad con lo establecido en el artículo 9 de la LAU, salvo que el arrendatario manifieste al arrendador, con treinta días de antelación como mínimo a la fecha de terminación del contrato o de cualquiera de las prórrogas, su voluntad de no renovarlo.
+${
+    esHabitacion
+      ? `El plazo de duración del presente contrato de habitación se fija en ${contrato.duracionAnios || 1} año(s), con efectos desde el día ${contrato.fechaInicioContrato}, no siendo de aplicación las prórrogas obligatorias de vivienda completa de la LAU. Cualquiera de las partes deberá comunicar su voluntad de no renovar con al menos treinta días de antelación.`
+      : `El plazo de duración del presente contrato se fija en UN AÑO, con efectos desde el día ${contrato.fechaInicioContrato}. Llegado el día del vencimiento del contrato, éste se prorrogará obligatoriamente por plazos anuales hasta que el arrendamiento alcance una duración mínima de cinco años (o siete años si el arrendador fuese persona jurídica), de conformidad con lo establecido en el artículo 9 de la LAU, salvo que el arrendatario manifieste al arrendador, con treinta días de antelación como mínimo a la fecha de terminación del contrato o de cualquiera de las prórrogas, su voluntad de no renovarlo.`
+  }
 
 TERCERA.- RENTA Y ACTUALIZACIÓN.
 La renta anual se fija en la cantidad de ${formatEuro(contrato.rentaMensual * 12)}, pagadera en mensualidades anticipadas de ${formatEuro(contrato.rentaMensual)} cada una.

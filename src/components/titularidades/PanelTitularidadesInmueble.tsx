@@ -115,6 +115,7 @@ export const PanelTitularidadesInmueble: React.FC<PanelTitularidadesInmuebleProp
 
   const anadirTitular = async (inmuebleId: string, propietarioId: string, porcentaje: number | null) => {
     const nombre = nombresPropietarios[propietarioId];
+    const existente = titularidades.find((t) => t.inmuebleId === inmuebleId && t.propietarioId === propietarioId);
     const resultado = await ejecutarMutacion({
       accion: () =>
         guardarTitularidad({
@@ -122,6 +123,7 @@ export const PanelTitularidadesInmueble: React.FC<PanelTitularidadesInmuebleProp
           propietarioId,
           propietarioNombre: nombre,
           porcentaje,
+          fechaInicio: existente?.fechaInicio,
           actor,
         }),
       mensajeExito: 'Titular añadido correctamente.',

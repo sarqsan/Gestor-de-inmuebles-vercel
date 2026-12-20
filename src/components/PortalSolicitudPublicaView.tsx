@@ -10,6 +10,7 @@ import {
   SolicitudHistorialItem,
 } from '../types';
 import { PREGUNTAS_INCIDENCIAS } from '../data/cuestionarioPreguntas';
+import { PoliticaPrivacidadModal } from './privacidad/PoliticaPrivacidadModal';
 import {
   Building2,
   Euro,
@@ -34,7 +35,6 @@ import {
   Cigarette,
   UserCheck,
 } from 'lucide-react';
-import { useDialogoAccesible } from '../accesibilidad/dialogo';
 
 interface PortalSolicitudPublicaViewProps {
   inmueble: Inmueble;
@@ -87,14 +87,6 @@ export const PortalSolicitudPublicaView: React.FC<PortalSolicitudPublicaViewProp
   // Status flags
   const [submitted, setSubmitted] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-
-  // UX-7 §6: capa que ya se comporta como diálogo (título y cierre propios) →
-  // mismo patrón que el resto: el foco entra, `Escape` cancela, el foco vuelve
-  // al origen y `Tab` no se escapa; con diálogos superpuestos sólo manda el de arriba.
-  const dialogo = useDialogoAccesible(
-    { abierto: true, onCerrar: () => setShowPrivacyPolicyModal(false) },
-    'Política de privacidad'
-  );
 
   const numTotalPersonas = numAdultos + numMenores;
   const isAutonomo = situacionLaboral === 'autonomo';
@@ -1077,40 +1069,13 @@ export const PortalSolicitudPublicaView: React.FC<PortalSolicitudPublicaViewProp
         )}
       </div>
 
-      {/* Privacy Policy Information Modal */}
-      {showPrivacyPolicyModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div ref={dialogo.refDialogo} {...dialogo.propsDialogo} className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-xl border border-slate-200">
-            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-              <Lock className="w-5 h-5 text-blue-600" />
-              <span>Información de Protección de Datos (RGPD)</span>
-            </h3>
-            <div className="text-xs text-slate-600 leading-relaxed space-y-2 max-h-60 overflow-y-auto p-3 bg-slate-50 rounded-xl border border-slate-200">
-              <p>
-                <strong>Responsable:</strong> El propietario arrendador del inmueble {inmueble.direccion}.
-              </p>
-              <p>
-                <strong>Finalidad:</strong> Evaluar la solvencia y adecuación de la candidatura para el alquiler del inmueble indicado.
-              </p>
-              <p>
-                <strong>Legitimación:</strong> Consentimiento expreso del interesado al enviar el formulario.
-              </p>
-              <p>
-                <strong>Destinatarios:</strong> Sus datos no se cederán a terceros salvo obligación legal.
-              </p>
-              <p>
-                <strong>Derechos:</strong> Puedes ejercitar tus derechos de acceso, rectificación y supresión contactando directamente con la propiedad.
-              </p>
-            </div>
-            <button
-              onClick={() => setShowPrivacyPolicyModal(false)}
-              className="w-full py-2.5 bg-blue-600 text-white rounded-xl text-xs font-bold hover:bg-blue-700"
-            >
-              Entendido
-            </button>
-          </div>
-        </div>
-      )}
+      {/* Privacy Policy Information Modal (unificado RGPD) */}
+      <PoliticaPrivacidadModal
+        isOpen={showPrivacyPolicyModal}
+        onClose={() => setShowPrivacyPolicyModal(false)}
+        perfil="CANDIDATO"
+        contextoVivienda={inmueble.direccion}
+      />
     </div>
   );
 };

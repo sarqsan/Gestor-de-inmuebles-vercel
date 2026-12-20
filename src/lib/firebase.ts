@@ -1021,9 +1021,25 @@ export function subscribeInmuebles(
 /**
  * Real-time listener for Candidatos
  */
-export function subscribeCandidatos(callback: (candidatos: Candidato[]) => void) {
+export function subscribeCandidatos(
+  callback: (candidatos: Candidato[]) => void,
+  scope?: DataAccessScope
+): Unsubscribe {
+  const perfil = scope?.tipoPerfil;
+  if (!perfil || (perfil !== 'ADMINISTRADOR' && perfil !== 'PROPIETARIO')) {
+    callback([]);
+    return () => {};
+  }
+  if (perfil === 'PROPIETARIO' && !scope?.propietarioId) {
+    callback([]);
+    return () => {};
+  }
+  const origen =
+    perfil === 'ADMINISTRADOR'
+      ? CANDIDATOS_COL
+      : query(CANDIDATOS_COL, where('propietarioId', '==', scope!.propietarioId));
   return onSnapshot(
-    CANDIDATOS_COL,
+    origen,
     (snapshot) => {
       const items: Candidato[] = [];
       snapshot.forEach((docSnap) => {
@@ -1050,9 +1066,16 @@ export function subscribeCandidatos(callback: (candidatos: Candidato[]) => void)
 }
 
 /**
- * Real-time listener for Solicitudes
+ * Real-time listener for Solicitudes (list global reservado a personal interno en reglas de producción)
  */
-export function subscribeSolicitudes(callback: (solicitudes: SolicitudAlquiler[]) => void) {
+export function subscribeSolicitudes(
+  callback: (solicitudes: SolicitudAlquiler[]) => void,
+  scope?: DataAccessScope
+): Unsubscribe {
+  if (scope?.tipoPerfil !== 'ADMINISTRADOR') {
+    callback([]);
+    return () => {};
+  }
   return onSnapshot(
     SOLICITUDES_COL,
     (snapshot) => {
@@ -1094,7 +1117,10 @@ export function sanitizeInmuebleForFirestore(inmueble: Inmueble): Inmueble {
 /**
  * Save / Update Inmueble in Firestore
  */
-export async function saveInmuebleFirestore(inmueble: Inmueble): Promise<boolean> {
+export async function saveInmuebleFirestore(
+  inmueble: Inmueble,
+  opciones?: { lanzarError?: boolean }
+): Promise<boolean> {
   try {
     const cleanInmueble = sanitizeInmuebleForFirestore(inmueble);
     await setDoc(doc(db, 'inmuebles', cleanInmueble.id), cleanInmueble, { merge: true });
@@ -1108,6 +1134,7 @@ export async function saveInmuebleFirestore(inmueble: Inmueble): Promise<boolean
     return true;
   } catch (err) {
     reportarErrorGuardado('inmuebles', err, 'Error saving inmueble to Firestore:');
+    if (opciones?.lanzarError) throw err;
     return false;
   }
 }
@@ -1235,9 +1262,25 @@ export async function deleteCandidatoFirestore(candidateId: string) {
 /**
  * Real-time listener for Invitaciones de Visita
  */
-export function subscribeInvitaciones(callback: (invitaciones: InvitacionVisita[]) => void) {
+export function subscribeInvitaciones(
+  callback: (invitaciones: InvitacionVisita[]) => void,
+  scope?: DataAccessScope
+): Unsubscribe {
+  const perfil = scope?.tipoPerfil;
+  if (!perfil || (perfil !== 'ADMINISTRADOR' && perfil !== 'PROPIETARIO')) {
+    callback([]);
+    return () => {};
+  }
+  if (perfil === 'PROPIETARIO' && !scope?.propietarioId) {
+    callback([]);
+    return () => {};
+  }
+  const origen =
+    perfil === 'ADMINISTRADOR'
+      ? INVITACIONES_COL
+      : query(INVITACIONES_COL, where('propietarioId', '==', scope!.propietarioId));
   return onSnapshot(
-    INVITACIONES_COL,
+    origen,
     (snapshot) => {
       const items: InvitacionVisita[] = [];
       snapshot.forEach((docSnap) => {
@@ -1254,9 +1297,25 @@ export function subscribeInvitaciones(callback: (invitaciones: InvitacionVisita[
 /**
  * Real-time listener for Visit Slots
  */
-export function subscribeVisitSlots(callback: (slots: VisitSlot[]) => void) {
+export function subscribeVisitSlots(
+  callback: (slots: VisitSlot[]) => void,
+  scope?: DataAccessScope
+): Unsubscribe {
+  const perfil = scope?.tipoPerfil;
+  if (!perfil || (perfil !== 'ADMINISTRADOR' && perfil !== 'PROPIETARIO')) {
+    callback([]);
+    return () => {};
+  }
+  if (perfil === 'PROPIETARIO' && !scope?.propietarioId) {
+    callback([]);
+    return () => {};
+  }
+  const origen =
+    perfil === 'ADMINISTRADOR'
+      ? SLOTS_VISITA_COL
+      : query(SLOTS_VISITA_COL, where('propietarioId', '==', scope!.propietarioId));
   return onSnapshot(
-    SLOTS_VISITA_COL,
+    origen,
     (snapshot) => {
       const items: VisitSlot[] = [];
       snapshot.forEach((docSnap) => {
@@ -1424,9 +1483,25 @@ export async function saveSolicitudFirestore(solicitud: SolicitudAlquiler) {
 /**
  * Real-time listener for Solicitudes de Documentación Post-Visita
  */
-export function subscribeSolicitudesDoc(callback: (solicitudesDoc: SolicitudDocumentacion[]) => void) {
+export function subscribeSolicitudesDoc(
+  callback: (solicitudesDoc: SolicitudDocumentacion[]) => void,
+  scope?: DataAccessScope
+): Unsubscribe {
+  const perfil = scope?.tipoPerfil;
+  if (!perfil || (perfil !== 'ADMINISTRADOR' && perfil !== 'PROPIETARIO')) {
+    callback([]);
+    return () => {};
+  }
+  if (perfil === 'PROPIETARIO' && !scope?.propietarioId) {
+    callback([]);
+    return () => {};
+  }
+  const origen =
+    perfil === 'ADMINISTRADOR'
+      ? SOLICITUDES_DOC_COL
+      : query(SOLICITUDES_DOC_COL, where('propietarioId', '==', scope!.propietarioId));
   return onSnapshot(
-    SOLICITUDES_DOC_COL,
+    origen,
     (snapshot) => {
       const items: SolicitudDocumentacion[] = [];
       snapshot.forEach((docSnap) => {
@@ -1503,9 +1578,22 @@ export function subscribeContratos(
 export async function saveContratoFirestore(contrato: ContratoFormalizacion) {
   try {
     const refC = doc(db, 'contratos_formalizacion', contrato.id);
-    const existing = await getDoc(refC);
-    if (existing.exists()) {
-      const prev = existing.data() as ContratoFormalizacion;
+    let prev: ContratoFormalizacion | undefined;
+    try {
+      const existing = await getDoc(refC);
+      if (existing.exists()) {
+        prev = existing.data() as ContratoFormalizacion;
+      }
+    } catch (readErr: unknown) {
+      // Al crear un contrato nuevo como PROPIETARIO, las reglas evalúan
+      // resource.data sobre null y devuelven permission-denied en getDoc.
+      // Continuamos al setDoc para que allow create/update valide la escritura.
+      const code = (readErr as { code?: string } | null)?.code;
+      if (code !== 'permission-denied') {
+        throw readErr;
+      }
+    }
+    if (prev) {
       if (prev.habitacionId && contrato.habitacionId && prev.habitacionId !== contrato.habitacionId) {
         throw new Error('No se puede reasignar habitacionId de un contrato activo.');
       }
@@ -1514,6 +1602,9 @@ export async function saveContratoFirestore(contrato: ContratoFormalizacion) {
       }
     }
     const cleanContrato = sanitizeObjectForFirestore(contrato);
+    if (prev?.fechaFinContrato && !contrato.fechaFinContrato) {
+      cleanContrato.fechaFinContrato = deleteField();
+    }
     await setDoc(refC, cleanContrato, { merge: true });
   } catch (err) {
     reportarErrorGuardado('contratos', err, 'Error saving contrato formalizacion to Firestore:');
@@ -1954,12 +2045,16 @@ export function subscribePrestamos(
   );
 }
 
-export async function savePrestamoFirestore(prestamo: Prestamo) {
+export async function savePrestamoFirestore(
+  prestamo: Prestamo,
+  opciones?: { lanzarError?: boolean }
+) {
   try {
     const clean = sanitizeObjectForFirestore(prestamo);
     await setDoc(doc(db, 'prestamos', prestamo.id), clean, { merge: true });
   } catch (err) {
     reportarErrorGuardado('prestamos', err, 'Error saving prestamo to Firestore:');
+    if (opciones?.lanzarError) throw err;
   }
 }
 
@@ -3268,20 +3363,79 @@ export async function deleteUsuarioFirestore(_usuarioId: string): Promise<void> 
 // GESTIÓN DE PROFESIONALES Y MANTENIMIENTO
 // =========================================================================
 
-export function subscribeProfesionales(callback: (profesionales: Profesional[]) => void) {
-  return onSnapshot(
-    PROFESIONALES_COL,
-    (snapshot) => {
-      const items: Profesional[] = [];
-      snapshot.forEach((docSnap) => {
-        items.push({ id: docSnap.id, ...docSnap.data() } as Profesional);
-      });
-      callback(items);
-    },
-    (err) => {
-      reportarErrorLectura('profesionales', err, 'Firestore profesionales snapshot error:');
-    }
+export function subscribeProfesionales(
+  callback: (profesionales: Profesional[]) => void,
+  scope?: DataAccessScope
+): Unsubscribe {
+  const perfil = scope?.tipoPerfil;
+  if (!perfil) {
+    callback([]);
+    return () => {};
+  }
+  if (perfil === 'ADMINISTRADOR') {
+    return onSnapshot(
+      PROFESIONALES_COL,
+      (snapshot) => {
+        const items: Profesional[] = [];
+        snapshot.forEach((docSnap) => {
+          items.push({ id: docSnap.id, ...docSnap.data() } as Profesional);
+        });
+        callback(items);
+      },
+      (err) => {
+        reportarErrorLectura('profesionales', err, 'Firestore profesionales snapshot error:');
+      }
+    );
+  }
+  if (perfil !== 'PROPIETARIO') {
+    callback([]);
+    return () => {};
+  }
+  // Reglas de producción: el propietario lista el catálogo público (esPrivado == false)
+  // y sus profesionales privados (creadoPorPropietarioId == myPropId()).
+  const publicos = new Map<string, Profesional>();
+  const privados = new Map<string, Profesional>();
+  const emitir = () => {
+    const combinado = new Map<string, Profesional>(publicos);
+    privados.forEach((v, k) => combinado.set(k, v));
+    callback(Array.from(combinado.values()));
+  };
+  const unsubs: Unsubscribe[] = [];
+  unsubs.push(
+    onSnapshot(
+      query(PROFESIONALES_COL, where('esPrivado', '==', false)),
+      (snapshot) => {
+        publicos.clear();
+        snapshot.forEach((docSnap) => {
+          publicos.set(docSnap.id, { id: docSnap.id, ...docSnap.data() } as Profesional);
+        });
+        emitir();
+      },
+      (err) => {
+        reportarErrorLectura('profesionales', err, 'Firestore profesionales públicos snapshot error:');
+      }
+    )
   );
+  if (scope?.propietarioId) {
+    unsubs.push(
+      onSnapshot(
+        query(PROFESIONALES_COL, where('creadoPorPropietarioId', '==', scope.propietarioId)),
+        (snapshot) => {
+          privados.clear();
+          snapshot.forEach((docSnap) => {
+            privados.set(docSnap.id, { id: docSnap.id, ...docSnap.data() } as Profesional);
+          });
+          emitir();
+        },
+        (err) => {
+          reportarErrorLectura('profesionales', err, 'Firestore profesionales privados snapshot error:');
+        }
+      )
+    );
+  }
+  return () => {
+    unsubs.forEach((u) => u());
+  };
 }
 
 export async function saveProfesionalFirestore(profesional: Profesional): Promise<void> {
@@ -4245,13 +4399,33 @@ export const REGISTROS_FACTURACION_COL = collection(db, 'registros_facturacion')
 export const ENVIOS_VERIFACTU_COL = collection(db, 'envios_verifactu');
 export const SERIES_FACTURACION_COL = collection(db, 'series_facturacion');
 
+function queryFacturacionPorScope(
+  col: ReturnType<typeof collection>,
+  scope?: DataAccessScope
+) {
+  if (!scope || scope.tipoPerfil === 'ADMINISTRADOR') return col;
+  if (scope.tipoPerfil === 'PROPIETARIO' && scope.propietarioId) {
+    return query(col, where('propietarioId', '==', scope.propietarioId));
+  }
+  return null;
+}
+
 /**
  * Suscripción en tiempo real de facturas. La autorización/aislamiento real la
- * aplica Firestore rules; la UI aplica el ámbito igual que el resto de módulos.
+ * aplica Firestore rules; para perfiles PROPIETARIO se filtra por propietarioId
+ * para no disparar lecturas denegadas sobre toda la colección.
  */
-export function subscribeFacturas(callback: (facturas: Factura[]) => void) {
+export function subscribeFacturas(
+  callback: (facturas: Factura[]) => void,
+  scope?: DataAccessScope
+) {
+  const q = queryFacturacionPorScope(FACTURAS_COL, scope);
+  if (!q) {
+    callback([]);
+    return () => {};
+  }
   return onSnapshot(
-    FACTURAS_COL,
+    q,
     (snapshot) => {
       const items: Factura[] = [];
       snapshot.forEach((docSnap) => {
@@ -4290,9 +4464,17 @@ export async function deleteFacturaFirestore(facturaId: string): Promise<void> {
 }
 
 /** Suscripción en tiempo real de registros de facturación (RRSIF). */
-export function subscribeRegistrosFacturacion(callback: (registros: RegistroFacturacion[]) => void) {
+export function subscribeRegistrosFacturacion(
+  callback: (registros: RegistroFacturacion[]) => void,
+  scope?: DataAccessScope
+) {
+  const q = queryFacturacionPorScope(REGISTROS_FACTURACION_COL, scope);
+  if (!q) {
+    callback([]);
+    return () => {};
+  }
   return onSnapshot(
-    REGISTROS_FACTURACION_COL,
+    q,
     (snapshot) => {
       const items: RegistroFacturacion[] = [];
       snapshot.forEach((docSnap) => {
@@ -4327,9 +4509,17 @@ export async function createRegistroFacturacionFirestore(registro: RegistroFactu
 }
 
 /** Suscripción en tiempo real de envíos VERI*FACTU. */
-export function subscribeEnviosVerifactu(callback: (envios: EnvioVerifactu[]) => void) {
+export function subscribeEnviosVerifactu(
+  callback: (envios: EnvioVerifactu[]) => void,
+  scope?: DataAccessScope
+) {
+  const q = queryFacturacionPorScope(ENVIOS_VERIFACTU_COL, scope);
+  if (!q) {
+    callback([]);
+    return () => {};
+  }
   return onSnapshot(
-    ENVIOS_VERIFACTU_COL,
+    q,
     (snapshot) => {
       const items: EnvioVerifactu[] = [];
       snapshot.forEach((docSnap) => {
@@ -4356,9 +4546,17 @@ export async function saveEnvioVerifactuFirestore(envio: EnvioVerifactu): Promis
 }
 
 /** Suscripción en tiempo real de series de facturación. */
-export function subscribeSeriesFacturacion(callback: (series: SerieFacturacion[]) => void) {
+export function subscribeSeriesFacturacion(
+  callback: (series: SerieFacturacion[]) => void,
+  scope?: DataAccessScope
+) {
+  const q = queryFacturacionPorScope(SERIES_FACTURACION_COL, scope);
+  if (!q) {
+    callback([]);
+    return () => {};
+  }
   return onSnapshot(
-    SERIES_FACTURACION_COL,
+    q,
     (snapshot) => {
       const items: SerieFacturacion[] = [];
       snapshot.forEach((docSnap) => {
@@ -4396,9 +4594,17 @@ export async function saveSerieFacturacionFirestore(serie: SerieFacturacion): Pr
 export const FACTURAS_ELECTRONICAS_B2B_COL = collection(db, 'facturas_electronicas_b2b');
 
 /** Suscripción en tiempo real de representaciones electrónicas B2B. */
-export function subscribeFacturasElectronicasB2B(callback: (items: FacturaElectronicaB2B[]) => void) {
+export function subscribeFacturasElectronicasB2B(
+  callback: (items: FacturaElectronicaB2B[]) => void,
+  scope?: DataAccessScope
+) {
+  const q = queryFacturacionPorScope(FACTURAS_ELECTRONICAS_B2B_COL, scope);
+  if (!q) {
+    callback([]);
+    return () => {};
+  }
   return onSnapshot(
-    FACTURAS_ELECTRONICAS_B2B_COL,
+    q,
     (snapshot) => {
       const items: FacturaElectronicaB2B[] = [];
       snapshot.forEach((docSnap) => {

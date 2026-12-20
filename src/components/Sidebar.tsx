@@ -10,6 +10,12 @@ import {
   perfilNavegacionDe,
   valorBadge,
 } from '../navegacion/navegacion';
+import {
+  HUBS_PROPIETARIO,
+  SYSTEM_ITEMS_PROPIETARIO,
+  itemMenuActivoPropietario,
+  type HubPropietarioId,
+} from '../navegacion/hubsPropietario';
 
 interface SidebarProps {
   activeSection: SectionType;
@@ -28,6 +34,8 @@ interface SidebarProps {
   currentUser?: UsuarioApp;
   onOpenAuthModal?: () => void;
   onLogout?: () => void;
+  /** Activa el menú simplificado de 5 áreas para el perfil PROPIETARIO. */
+  usarHubsPropietario?: boolean;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -46,6 +54,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   currentUser,
   onOpenAuthModal,
   onLogout,
+  usarHubsPropietario = false,
 }) => {
   const pendingReviewCount = candidatos.filter((c) => c.estado === 'nuevo').length;
   const pendingDocCount = candidatos.filter((c) => c.estado === 'pendiente_doc').length;
@@ -86,49 +95,144 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Navigation List (agrupada; fuente única: src/navegacion/navegacion.ts) */}
       <nav className="flex-1 p-3 space-y-4 overflow-y-auto" aria-label="Navegación principal">
-        {grupos.map((grupo) => (
-          <div key={grupo.id} className="space-y-1">
-            <h3 className="px-3 py-1 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-              {grupo.nombre}
-            </h3>
+        {usarHubsPropietario ? (
+          <>
+            <div className="space-y-1.5">
+              <h3 className="px-3 py-1 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                Mis Áreas
+              </h3>
+              {HUBS_PROPIETARIO.map((hub) => {
+                const Icon = hub.icono;
+                const itemActivo = itemMenuActivoPropietario(activeSection);
+                const isActive = itemActivo === hub.id;
+                const badgeHub: number =
+                  hub.id === 'hub_viviendas'
+                    ? inmueblesCount
+                    : hub.id === 'hub_economico'
+                    ? cobrosPendientesCount
+                    : hub.id === 'hub_alquiler'
+                    ? candidatos.length + contratosCount
+                    : hub.id === 'hub_operaciones'
+                    ? incidenciasAbiertasCount
+                    : 0;
+                const destacarAlerta =
+                  (hub.id === 'hub_economico' && cobrosPendientesCount > 0) ||
+                  (hub.id === 'hub_operaciones' && incidenciasAbiertasCount > 0);
+                const badgeLabel =
+                  hub.id === 'hub_alquiler'
+                    ? undefined
+                    : badgeHub > 0
+                    ? badgeHub
+                    : undefined;
 
-            {grupo.items.map((item) => {
-              const Icon = item.icono;
-              const isActive = activeSection === item.id;
-              const badge = valorBadge(item.contador, contadores);
+                return (
+                  <button
+                    key={hub.id}
+                    type="button"
+                    {...{ [ATRIBUTO_TOUR_NAV]: idTourDeSeccion(hub.id as SectionType) }}
+                    aria-current={isActive ? 'page' : undefined}
+                    onClick={() => onSelectSection(hub.id as HubPropietarioId)}
+                    className={`w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-sm font-medium transition-all cursor-pointer ${
+                      isActive
+                        ? 'bg-blue-600 text-white font-semibold shadow-md shadow-blue-600/30'
+                        : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`} />
+                      <span className="truncate">{hub.titulo}</span>
+                    </div>
 
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  {...{ [ATRIBUTO_TOUR_NAV]: idTourDeSeccion(item.id) }}
-                  aria-current={isActive ? 'page' : undefined}
-                  onClick={() => onSelectSection(item.id)}
-                  className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all cursor-pointer ${
-                    isActive
-                      ? 'bg-blue-600 text-white font-semibold shadow-md shadow-blue-600/30'
-                      : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
-                  }`}
-                >
-                  <div className="flex items-center gap-3">
-                    <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-slate-400'}`} />
-                    <span>{item.etiqueta}</span>
-                  </div>
+                    {badgeLabel !== undefined && (
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-xs font-semibold tabular-nums shrink-0 ${
+                          isActive
+                            ? 'bg-white/20 text-white'
+                            : destacarAlerta
+                            ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                            : 'bg-slate-800 text-slate-300 border border-slate-700'
+                        }`}
+                      >
+                        {badgeLabel}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
 
-                  {badge !== undefined && (
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
-                        isActive ? 'bg-white/20 text-white' : 'bg-slate-800 text-slate-300 border border-slate-700'
-                      }`}
-                    >
-                      {badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        ))}
+            <div className="space-y-1 pt-2 border-t border-slate-800/80">
+              <h3 className="px-3 py-1 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                Sistema
+              </h3>
+              {SYSTEM_ITEMS_PROPIETARIO.map((item) => {
+                const Icon = item.icono;
+                const isActive = activeSection === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    {...{ [ATRIBUTO_TOUR_NAV]: idTourDeSeccion(item.id) }}
+                    aria-current={isActive ? 'page' : undefined}
+                    onClick={() => onSelectSection(item.id)}
+                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all cursor-pointer ${
+                      isActive
+                        ? 'bg-blue-600 text-white font-semibold shadow-md shadow-blue-600/30'
+                        : 'text-slate-400 hover:bg-slate-800/80 hover:text-white'
+                    }`}
+                  >
+                    <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-500'}`} />
+                    <span>{item.titulo}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        ) : (
+          grupos.map((grupo) => (
+            <div key={grupo.id} className="space-y-1">
+              <h3 className="px-3 py-1 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                {grupo.nombre}
+              </h3>
+
+              {grupo.items.map((item) => {
+                const Icon = item.icono;
+                const isActive = activeSection === item.id;
+                const badge = valorBadge(item.contador, contadores);
+
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    {...{ [ATRIBUTO_TOUR_NAV]: idTourDeSeccion(item.id) }}
+                    aria-current={isActive ? 'page' : undefined}
+                    onClick={() => onSelectSection(item.id)}
+                    className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all cursor-pointer ${
+                      isActive
+                        ? 'bg-blue-600 text-white font-semibold shadow-md shadow-blue-600/30'
+                        : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-slate-400'}`} />
+                      <span>{item.etiqueta}</span>
+                    </div>
+
+                    {badge !== undefined && (
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
+                          isActive ? 'bg-white/20 text-white' : 'bg-slate-800 text-slate-300 border border-slate-700'
+                        }`}
+                      >
+                        {badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ))
+        )}
       </nav>
 
       {/* Quick Summary Cards in Sidebar (Only for Admins) */}

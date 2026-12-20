@@ -13,12 +13,32 @@
 import type { DiagnosticoIncidenciaIA, RespuestaAclaratoriaIA } from '../ia/asistenteIncidenciasIA';
 import { solicitarIA, type OpcionesClienteIA } from './clienteIA';
 
+export interface ContextoContractualMinimoIA {
+  estado?: string;
+  modalidadAlquiler?: 'habitaciones' | 'completo';
+  fechaInicioContrato?: string;
+  fechaFinContrato?: string;
+  esVigente?: boolean;
+  suministrosCargo?: 'arrendatario' | 'arrendador';
+  gastosComunidadCargo?: 'arrendatario' | 'arrendador';
+  ibiCargo?: 'arrendatario' | 'arrendador';
+  incluyeMueblesInventario?: boolean;
+  inventarioDetalle?: string;
+  permitirMascotas?: boolean;
+  clausulaMascotasDetalle?: string;
+  permitirSubarriendo?: boolean;
+  clausulaDesistimientoAnticipado?: boolean;
+  clausulasPersonalizadas?: { titulo: string; contenido: string }[];
+}
+
 export interface PeticionAsistenteIncidencias {
   contratoId?: string;
   incidenciaId?: string;
   descripcion?: string;
   categoria?: string;
   respuestas?: RespuestaAclaratoriaIA[];
+  contratoContexto?: ContextoContractualMinimoIA;
+  fotografias?: number;
 }
 
 export interface AlcanceAsistenteIncidencias {
@@ -32,6 +52,7 @@ export type ResultadoAsistenteIncidencias =
       estado: 'OK';
       diagnostico: DiagnosticoIncidenciaIA;
       origenRespuesta: 'DETERMINISTA' | 'PROVEEDOR';
+      modeloUtilizado?: string;
       avisos: string[];
       alcance: AlcanceAsistenteIncidencias;
       /** Cabecera X-IA-Llave-Usuario del servidor: 'ausente' = sin llave propia registrada (respaldo por reglas). */

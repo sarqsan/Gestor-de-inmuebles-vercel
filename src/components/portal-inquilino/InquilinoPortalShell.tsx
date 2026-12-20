@@ -106,7 +106,7 @@ export const InquilinoPortalShell: React.FC<Props> = ({ usuario, onLogout }) => 
     window.scrollTo({ top: 0 });
   };
 
-  const esSubvista = ['contrato', 'mensajes', 'documentos', 'historial', 'cuenta'].includes(pantalla);
+  const esSubvista = ['contrato', 'suministros', 'documentos', 'historial', 'cuenta'].includes(pantalla);
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900">
@@ -278,13 +278,25 @@ export const InquilinoPortalShell: React.FC<Props> = ({ usuario, onLogout }) => 
                   suministros={portal.suministros.filter((s) => s.inmuebleId === contratoActivo.inmuebleId)}
                 />
               )}
-              {pantalla === 'cuenta' && <PortalCuenta usuario={usuario} onLogout={onLogout} />}
+              {pantalla === 'cuenta' && (
+                <PortalCuenta
+                  usuario={usuario}
+                  onLogout={onLogout}
+                  extrasExportacion={{
+                    contratos: portal.contratos,
+                    incidencias: portal.incidencias,
+                    mensajes: portal.mensajes,
+                    lecturas: portal.lecturas,
+                    suministros: portal.suministros,
+                  }}
+                />
+              )}
               {pantalla === 'mas' && (
                 <nav className="space-y-2">
                   {(
                     [
                       { id: 'contrato', icono: FileText, titulo: 'Mi contrato', desc: 'Condiciones, fianza y firmas' },
-                      { id: 'mensajes', icono: Mail, titulo: 'Mensajes', desc: 'Habla con gestión', badge: noLeidos },
+                      { id: 'suministros', icono: Zap, titulo: 'Suministros', desc: 'Lecturas de luz, agua y gas' },
                       { id: 'documentos', icono: FileText, titulo: 'Documentos', desc: 'Contrato, recibos y evidencias' },
                       { id: 'historial', icono: History, titulo: 'Historial', desc: 'Tu actividad en el portal' },
                       { id: 'cuenta', icono: User, titulo: 'Mi cuenta', desc: 'Tus datos de acceso' },
@@ -298,11 +310,6 @@ export const InquilinoPortalShell: React.FC<Props> = ({ usuario, onLogout }) => 
                     >
                       <span className="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center relative">
                         <op.icono className="w-5 h-5" />
-                        {'badge' in op && op.badge > 0 && (
-                          <span className="absolute -top-1.5 -right-1.5 min-w-5 h-5 px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center">
-                            {op.badge}
-                          </span>
-                        )}
                       </span>
                       <span>
                         <span className="block text-sm font-bold">{op.titulo}</span>
@@ -338,8 +345,8 @@ export const InquilinoPortalShell: React.FC<Props> = ({ usuario, onLogout }) => 
                 { id: 'inicio', icono: Home, etiqueta: 'Inicio' },
                 { id: 'recibos', icono: Receipt, etiqueta: 'Recibos' },
                 { id: 'incidencias', icono: Wrench, etiqueta: 'Averías' },
-                { id: 'suministros', icono: Zap, etiqueta: 'Luz/Agua' },
-                { id: 'mas', icono: MoreHorizontal, etiqueta: 'Más', badge: noLeidos },
+                { id: 'mensajes', icono: Mail, etiqueta: 'Mensajes', badge: noLeidos },
+                { id: 'mas', icono: MoreHorizontal, etiqueta: 'Más' },
               ] as const
             ).map((t) => {
               const activo = pantalla === t.id || (t.id === 'mas' && esSubvista);

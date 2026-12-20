@@ -56,13 +56,13 @@ export interface GrupoNavDef {
   readonly nombre: string;
 }
 
-/** Orden fijo de los seis grupos aprobados (D-5). */
+/** Orden fijo de los seis grupos organizados por el ciclo de vida real del alquiler. */
 export const GRUPOS_NAVEGACION: readonly GrupoNavDef[] = [
-  { id: 'CONTROL', nombre: 'Inicio y control' },
-  { id: 'CARTERA', nombre: 'Cartera y propiedad' },
-  { id: 'ECONOMICO', nombre: 'Económico' },
-  { id: 'COMERCIAL', nombre: 'Comercial y alquiler' },
-  { id: 'OPERACIONES', nombre: 'Operaciones y seguros' },
+  { id: 'CONTROL', nombre: 'Inicio' },
+  { id: 'CARTERA', nombre: 'Mis Viviendas' },
+  { id: 'COMERCIAL', nombre: 'Alquilar' },
+  { id: 'OPERACIONES', nombre: 'Día a día' },
+  { id: 'ECONOMICO', nombre: 'Dinero e Impuestos' },
   { id: 'SISTEMA', nombre: 'Sistema' },
 ];
 
@@ -119,8 +119,8 @@ export const NAVEGACION: readonly ItemNavDef[] = [
     section: 'dashboard',
     grupo: 'CONTROL',
     icono: LayoutDashboard,
-    etiquetas: { porDefecto: 'Centro de Control' },
-    descripciones: { porDefecto: 'KPIs, atención prioritaria, financiero y operaciones' },
+    etiquetas: { porDefecto: 'Centro de Control', PROPIETARIO: 'Panel Principal' },
+    descripciones: { porDefecto: 'Resumen general, alertas y actividad', PROPIETARIO: 'Vista rápida de tu cartera y tareas' },
     perfiles: ['ADMINISTRADOR', 'PROPIETARIO'],
   },
   {
@@ -154,10 +154,10 @@ export const NAVEGACION: readonly ItemNavDef[] = [
     section: 'propietarios',
     grupo: 'CARTERA',
     icono: UserCheck,
-    etiquetas: { porDefecto: 'Propietarios / Titulares', PROPIETARIO: 'Mi Portal Propietario' },
+    etiquetas: { porDefecto: 'Propietarios / Titulares', PROPIETARIO: 'Resumen Propietario' },
     descripciones: {
       porDefecto: 'Crear titulares: datos personales, contacto, fiscales e IBAN',
-      PROPIETARIO: 'Servicios y profesionales',
+      PROPIETARIO: 'Viviendas, cobros, incidencias y profesionales',
     },
     perfiles: ['ADMINISTRADOR', 'PROPIETARIO'],
     // El portal del propietario era su primera entrada tras el panel (se conserva).
@@ -173,8 +173,11 @@ export const NAVEGACION: readonly ItemNavDef[] = [
     section: 'titulares',
     grupo: 'CARTERA',
     icono: Users,
-    etiquetas: { porDefecto: 'Propietarios / Titulares' },
-    descripciones: { porDefecto: 'Crea tus titulares: datos personales, contacto, fiscales e IBAN' },
+    etiquetas: { porDefecto: 'Propietarios / Titulares', PROPIETARIO: 'Titulares e IBAN' },
+    descripciones: {
+      porDefecto: 'Crea tus titulares: datos personales, contacto, fiscales e IBAN',
+      PROPIETARIO: 'Datos personales, fiscales y cuenta bancaria',
+    },
     perfiles: ['PROPIETARIO'],
   },
   {
@@ -221,10 +224,10 @@ export const NAVEGACION: readonly ItemNavDef[] = [
     section: 'cobros',
     grupo: 'ECONOMICO',
     icono: Receipt,
-    etiquetas: { porDefecto: 'Gestión de Cobros', PROPIETARIO: 'Mis Cobros', PROFESIONAL: 'Cobros de alquiler' },
+    etiquetas: { porDefecto: 'Ingresos y Gastos', PROPIETARIO: 'Ingresos y Gastos', PROFESIONAL: 'Cobros de alquiler' },
     descripciones: {
-      porDefecto: 'Control mensual de alquileres',
-      PROPIETARIO: 'Control mensual y pagos',
+      porDefecto: 'Cobros, gastos (IBI, seguros, comunidad…) y balance',
+      PROPIETARIO: 'Cobros, gastos (IBI, seguros, comunidad…) y balance',
       PROFESIONAL: 'Seguimiento de alquileres delegados',
     },
     perfiles: ['ADMINISTRADOR', 'PROPIETARIO', 'PROFESIONAL'],
@@ -243,19 +246,11 @@ export const NAVEGACION: readonly ItemNavDef[] = [
     perfiles: ['ADMINISTRADOR', 'PROPIETARIO'],
   },
   {
-    section: 'gastos',
-    grupo: 'ECONOMICO',
-    icono: TrendingDown,
-    etiquetas: { porDefecto: 'Gestión de Gastos', PROPIETARIO: 'Mis Gastos' },
-    descripciones: { porDefecto: 'Explotación vs financiación', PROPIETARIO: 'Explotación e hipoteca' },
-    perfiles: ['ADMINISTRADOR', 'PROPIETARIO'],
-  },
-  {
     section: 'financiacion',
     grupo: 'ECONOMICO',
     icono: Landmark,
     etiquetas: { porDefecto: 'Financiación & Hipotecas', PROPIETARIO: 'Financiación' },
-    descripciones: { porDefecto: 'Préstamos, LTV y amortización', PROPIETARIO: 'Hipotecas y amortización' },
+    descripciones: { porDefecto: 'Préstamos, cuotas y amortización', PROPIETARIO: 'Hipotecas, cuotas y amortización' },
     perfiles: ['ADMINISTRADOR', 'PROPIETARIO'],
   },
   {
@@ -270,8 +265,11 @@ export const NAVEGACION: readonly ItemNavDef[] = [
     section: 'facturacion',
     grupo: 'ECONOMICO',
     icono: FileText,
-    etiquetas: { porDefecto: 'Facturación & VERI*FACTU', PROPIETARIO: 'Facturación' },
-    descripciones: { porDefecto: 'Facturas y registro AEAT', PROPIETARIO: 'Facturas y registro VERI*FACTU' },
+    etiquetas: { porDefecto: 'Facturación & Archivo', PROPIETARIO: 'Facturación' },
+    descripciones: {
+      porDefecto: 'Facturas y archivo documental local (sin conexión a Hacienda)',
+      PROPIETARIO: 'Facturas y registro documental local',
+    },
     perfiles: ['ADMINISTRADOR', 'PROPIETARIO'],
   },
   {
@@ -279,7 +277,7 @@ export const NAVEGACION: readonly ItemNavDef[] = [
     grupo: 'ECONOMICO',
     icono: Calculator,
     etiquetas: { porDefecto: 'Fiscalidad IRPF' },
-    descripciones: { porDefecto: 'Cálculo y rendimiento IRPF' },
+    descripciones: { porDefecto: 'Guía casilla por casilla Modelo 100 (sin conexión a Hacienda)' },
     perfiles: ['ADMINISTRADOR', 'PROPIETARIO'],
   },
   {
@@ -303,32 +301,32 @@ export const NAVEGACION: readonly ItemNavDef[] = [
     contador: 'morosidadAbierta',
   },
 
-  // ── Comercial y alquiler ───────────────────────────────────────────────────
+  // ── Alquilar ───────────────────────────────────────────────────────────────
   {
     section: 'candidatos',
     grupo: 'COMERCIAL',
     icono: Users,
     etiquetas: { porDefecto: 'Candidatos' },
-    descripciones: { porDefecto: 'Listado completo' },
-    perfiles: ['ADMINISTRADOR'],
+    descripciones: { porDefecto: 'Solicitantes, filtrado y seguimiento' },
+    perfiles: ['ADMINISTRADOR', 'PROPIETARIO'],
     contador: 'candidatos',
   },
   {
     section: 'preseleccionados',
     grupo: 'COMERCIAL',
     icono: Key,
-    etiquetas: { porDefecto: 'Preseleccionados' },
-    descripciones: { porDefecto: 'Gestión de visitas y citas' },
-    perfiles: ['ADMINISTRADOR'],
+    etiquetas: { porDefecto: 'Visitas y Preselección' },
+    descripciones: { porDefecto: 'Agenda de visitas, citas y documentación' },
+    perfiles: ['ADMINISTRADOR', 'PROPIETARIO'],
     contador: 'preseleccionados',
   },
   {
     section: 'seguro_impago',
     grupo: 'COMERCIAL',
     icono: ShieldCheck,
-    etiquetas: { porDefecto: 'Seguro Impago' },
+    etiquetas: { porDefecto: 'Seguro de Impago' },
     descripciones: { porDefecto: 'Estudio de solvencia con aseguradoras' },
-    perfiles: ['ADMINISTRADOR'],
+    perfiles: ['ADMINISTRADOR', 'PROPIETARIO'],
     contador: 'solicitudesSeguro',
   },
   {
@@ -365,17 +363,17 @@ export const NAVEGACION: readonly ItemNavDef[] = [
     grupo: 'COMERCIAL',
     icono: Sparkles,
     etiquetas: { porDefecto: 'Análisis IA' },
-    descripciones: { porDefecto: 'Puntuación e informes' },
-    perfiles: ['ADMINISTRADOR'],
+    descripciones: { porDefecto: 'Valoración de solvencia e informes' },
+    perfiles: ['ADMINISTRADOR', 'PROPIETARIO'],
   },
 
-  // ── Operaciones y seguros ──────────────────────────────────────────────────
+  // ── Día a día ──────────────────────────────────────────────────────────────
   {
     section: 'incidencias',
     grupo: 'OPERACIONES',
     icono: LifeBuoy,
     etiquetas: { porDefecto: 'Incidencias' },
-    descripciones: { porDefecto: 'Averías, partes y seguimiento' },
+    descripciones: { porDefecto: 'Averías, partes y ayuda con IA' },
     perfiles: ['ADMINISTRADOR', 'PROPIETARIO'],
     contador: 'incidenciasAbiertas',
   },
@@ -383,8 +381,8 @@ export const NAVEGACION: readonly ItemNavDef[] = [
     section: 'operaciones',
     grupo: 'OPERACIONES',
     icono: Activity,
-    etiquetas: { porDefecto: 'Operaciones' },
-    descripciones: { porDefecto: 'Centro de operaciones y mantenimiento' },
+    etiquetas: { porDefecto: 'Mantenimiento' },
+    descripciones: { porDefecto: 'Coordinación de reparaciones y tareas' },
     perfiles: ['ADMINISTRADOR', 'PROPIETARIO'],
   },
   {
@@ -392,7 +390,7 @@ export const NAVEGACION: readonly ItemNavDef[] = [
     grupo: 'OPERACIONES',
     icono: ShieldCheck,
     etiquetas: { porDefecto: 'Pólizas y Seguros' },
-    descripciones: { porDefecto: 'Pólizas, siniestros y renovaciones' },
+    descripciones: { porDefecto: 'Seguros centralizados, alertas y comparativas' },
     perfiles: ['ADMINISTRADOR', 'PROPIETARIO'],
   },
   {
@@ -400,7 +398,7 @@ export const NAVEGACION: readonly ItemNavDef[] = [
     grupo: 'OPERACIONES',
     icono: FileText,
     etiquetas: { porDefecto: 'Actas Entrada/Salida' },
-    descripciones: { porDefecto: 'Inventario, evidencias, firma y trazabilidad' },
+    descripciones: { porDefecto: 'Inventario, fotos, firma digital y PDF' },
     perfiles: ['ADMINISTRADOR', 'PROPIETARIO'],
   },
 

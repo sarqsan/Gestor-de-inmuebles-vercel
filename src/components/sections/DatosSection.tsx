@@ -24,16 +24,33 @@
  */
 import React from 'react';
 import { ArrowDownUp, FileSpreadsheet, Info, ShieldCheck, Upload } from 'lucide-react';
-import type { Inmueble, UsuarioApp } from '../../types';
+import type { ContratoFormalizacion, Gasto, Inmueble, Propietario, UsuarioApp } from '../../types';
 import { ImportExportPanel } from './ImportExportPanel';
+import { MigracionRentasyncPanel } from './MigracionRentasyncPanel';
 
 interface DatosSectionProps {
   inmuebles: Inmueble[];
+  propietarios?: Propietario[];
+  contratos?: ContratoFormalizacion[];
+  gastos?: Gasto[];
   usuario?: UsuarioApp | null;
+  esAdmin?: boolean;
+  permitirMigracionRentasync?: boolean;
+  onIrATitulares?: () => void;
 }
 
-export const DatosSection: React.FC<DatosSectionProps> = ({ inmuebles, usuario }) => {
+export const DatosSection: React.FC<DatosSectionProps> = ({
+  inmuebles,
+  propietarios = [],
+  contratos = [],
+  gastos = [],
+  usuario,
+  esAdmin = false,
+  permitirMigracionRentasync = true,
+  onIrATitulares,
+}) => {
   const esPropietario = usuario?.tipoPerfil === 'PROPIETARIO';
+  const mostrarMigracionRentasync = esAdmin || permitirMigracionRentasync;
   return (
     <div className="space-y-4">
       {/* Introducción llana y garantías (presentacional; la autoridad son las Rules) */}
@@ -79,6 +96,18 @@ export const DatosSection: React.FC<DatosSectionProps> = ({ inmuebles, usuario }
           camino probado del montaje de Configuración): propietario → su ficha;
           gestor → sus carteras; sin sesión → bloqueo honesto fail-closed.
           El `usuario` de esta sección se usa solo para la orientación textual. */}
+      {/* Asistente de migración completa (JSON RentaSync): solo admin o cuando el admin lo habilita temporalmente */}
+      {mostrarMigracionRentasync && (
+        <MigracionRentasyncPanel
+          inmuebles={inmuebles}
+          propietarios={propietarios}
+          contratos={contratos}
+          gastos={gastos}
+          usuario={usuario}
+          onIrATitulares={onIrATitulares}
+        />
+      )}
+
       <div data-tour="datos-panel">
         <ImportExportPanel inmuebles={inmuebles} />
       </div>

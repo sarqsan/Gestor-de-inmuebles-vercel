@@ -33,11 +33,20 @@ import {
   Trash2,
   Edit3,
   RefreshCw,
+  History,
+  TrendingUp,
+  UserMinus,
+  Calendar,
 } from 'lucide-react';
 import { confirmar } from '../../feedback/confirmacion';
 import { ejecutarOperacion } from '../../feedback/operaciones';
 import { propsInteraccion } from '../../accesibilidad/interaccion';
 import { useDialogoAccesible } from '../../accesibilidad/dialogo';
+import {
+  GestionContratoHistoricoModal,
+  ModoGestionContrato,
+} from '../modals/GestionContratoHistoricoModal';
+import { avisarOperacion } from '../../feedback/canalFeedback';
 
 interface FormalizacionSectionProps {
   contratos: ContratoFormalizacion[];
@@ -71,8 +80,14 @@ export const FormalizacionSection: React.FC<FormalizacionSectionProps> = ({
 }) => {
   const [selectedPropertyFilter, setSelectedPropertyFilter] = useState<string>('todos');
   const [selectedStatusFilter, setSelectedStatusFilter] = useState<string>('todos');
+  const [selectedModalityFilter, setSelectedModalityFilter] = useState<string>('todas');
+  const [vistaContratos, setVistaContratos] = useState<'todos' | 'activos' | 'historicos'>('todos');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [showNewContractSelector, setShowNewContractSelector] = useState<boolean>(false);
+  const [modalGestion, setModalGestion] = useState<{
+    modo: ModoGestionContrato;
+    contrato?: ContratoFormalizacion | null;
+  } | null>(null);
 
   // GAP 2: habitaciones de los inmuebles con contratos de habitación (solo las necesarias)
   const [habitaciones, setHabitaciones] = useState<HabitacionInmueble[]>([]);
@@ -115,17 +130,35 @@ export const FormalizacionSection: React.FC<FormalizacionSectionProps> = ({
 
   // Filtrado
   const filteredContratos = contratos.filter((contrato) => {
+    const esHistorico =
+      contrato.estado === 'FINALIZADO' ||
+      contrato.estado === 'RESCINDIDO' ||
+      contrato.estado === 'CANCELADO' ||
+      contrato.esVigente === false;
+    if (vistaContratos === 'activos' && esHistorico) return false;
+    if (vistaContratos === 'historicos' && !esHistorico) return false;
     if (selectedPropertyFilter !== 'todos' && contrato.inmuebleId !== selectedPropertyFilter) {
       return false;
     }
     if (selectedStatusFilter !== 'todos' && contrato.estado !== selectedStatusFilter) {
       return false;
     }
+    if (selectedModalityFilter !== 'todas') {
+      const esHab =
+        contrato.modalidadAlquiler === 'habitaciones' ||
+        contrato.modalidadContractual === 'HABITACION';
+      if (selectedModalityFilter === 'habitaciones' && !esHab) return false;
+      if (selectedModalityFilter === 'completo' && esHab) return false;
+    }
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
-      const matchName = contrato.candidatoNombre.toLowerCase().includes(q);
+      const matchName =
+        contrato.candidatoNombre.toLowerCase().includes(q) ||
+        Boolean(contrato.cotitularNombre && contrato.cotitularNombre.toLowerCase().includes(q));
       const matchProp = contrato.inmuebleNombre.toLowerCase().includes(q);
-      const matchDni = contrato.candidatoDni.toLowerCase().includes(q);
+      const matchDni =
+        contrato.candidatoDni.toLowerCase().includes(q) ||
+        Boolean(contrato.cotitularDni && contrato.cotitularDni.toLowerCase().includes(q));
       if (!matchName && !matchProp && !matchDni) return false;
     }
     return true;
@@ -246,15 +279,67 @@ export const FormalizacionSection: React.FC<FormalizacionSectionProps> = ({
             <option value="RESCINDIDO">Rescindido</option>
             <option value="CANCELADO">Cancelado</option>
           </select>
+
+          {/* Filter Modalidad */}
+          <select
+            aria-label="Filtrar por modalidad de alquiler"
+            value={selectedModalityFilter}
+            onChange={(e) => setSelectedModalityFilter(e.target.value)}
+            className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700"
+          >
+            <option value="todas">Todas las modalidades</option>
+            <option value="completo">Vivienda completa</option>
+            <option value="habitaciones">Por habitaciones</option>
+          </select>
         </div>
 
-        <button
-          onClick={() => setShowNewContractSelector(true)}
-          className="w-full md:w-auto px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 shadow-xs transition-colors shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Formalizar Nuevo Alquiler</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 w-full md:w-auto shrink-0">
+          <button
+            type="button"
+            onClick={() => setModalGestion({ modo: 'HISTORICO' })}
+            className="flex-1 md:flex-none px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+          >
+            <History className="w-4 h-4 text-indigo-600" />
+            <span>Contrato anterior</span>
+          </button>
+          <button
+            onClick={() => setShowNewContractSelector(true)}
+            className="flex-1 md:flex-none px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 shadow-xs transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Nuevo Alquiler</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Pestañas rápidas Activos / Históricos (AEAT) */}
+      <div className="flex items-center gap-1.5 bg-white p-1.5 rounded-xl border border-slate-200/80 w-fit">
+        {(
+          [
+            { id: 'todos', label: `Todos (${contratos.length})` },
+            {
+              id: 'activos',
+              label: `Activos (${contratos.filter((c) => c.esVigente !== false && c.estado !== 'FINALIZADO' && c.estado !== 'RESCINDIDO' && c.estado !== 'CANCELADO').length})`,
+            },
+            {
+              id: 'historicos',
+              label: `Históricos AEAT (${contratos.filter((c) => c.esVigente === false || c.estado === 'FINALIZADO' || c.estado === 'RESCINDIDO' || c.estado === 'CANCELADO').length})`,
+            },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setVistaContratos(tab.id)}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+              vistaContratos === tab.id
+                ? 'bg-indigo-600 text-white'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
       </div>
 
       {/* Modal Selector para Nuevo Contrato si se pulsa el botón */}
@@ -374,8 +459,24 @@ export const FormalizacionSection: React.FC<FormalizacionSectionProps> = ({
                             ? '⚠️ Seguro c/Garantía'
                             : '✕ Riesgo Seguro'}
                         </span>
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                            contrato.modalidadAlquiler === 'habitaciones' ||
+                            contrato.modalidadContractual === 'HABITACION'
+                              ? 'bg-purple-50 text-purple-700 border-purple-200'
+                              : 'bg-blue-50 text-blue-700 border-blue-200'
+                          }`}
+                        >
+                          {contrato.modalidadAlquiler === 'habitaciones' ||
+                          contrato.modalidadContractual === 'HABITACION'
+                            ? 'Por habitaciones · 0% red. IRPF'
+                            : 'Vivienda completa'}
+                        </span>
                       </div>
-                      <h3 className="text-base font-bold text-slate-900">{contrato.candidatoNombre}</h3>
+                      <h3 className="text-base font-bold text-slate-900">
+                        {contrato.candidatoNombre}
+                        {contrato.cotitularNombre ? ` y ${contrato.cotitularNombre}` : ''}
+                      </h3>
                       <p className="text-xs text-slate-500 flex items-center gap-1 mt-0.5">
                         <Building2 className="w-3.5 h-3.5 text-slate-400" />
                         <span>
@@ -401,8 +502,14 @@ export const FormalizacionSection: React.FC<FormalizacionSectionProps> = ({
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-400 block">Fecha Inicio</span>
-                      <span className="font-bold text-slate-800">{contrato.fechaInicioContrato}</span>
+                      <span className="text-slate-400 block">
+                        {contrato.fechaFinContrato ? 'Periodo' : 'Fecha Inicio'}
+                      </span>
+                      <span className="font-bold text-slate-800">
+                        {contrato.fechaFinContrato
+                          ? `${contrato.fechaInicioContrato} → ${contrato.fechaFinContrato}`
+                          : contrato.fechaInicioContrato}
+                      </span>
                     </div>
                     <div>
                       <span className="text-slate-400 block">Firmas</span>
@@ -415,6 +522,33 @@ export const FormalizacionSection: React.FC<FormalizacionSectionProps> = ({
                       </span>
                     </div>
                   </div>
+
+                  {/* Aviso de cambio de renta programado / historial de cuotas */}
+                  {(contrato.historialRentas?.length ?? 0) > 0 && (() => {
+                    const ordenados = [...(contrato.historialRentas || [])].sort((a, b) =>
+                      a.fechaVigencia.localeCompare(b.fechaVigencia)
+                    );
+                    const hoy = new Date().toISOString().slice(0, 10);
+                    const futura = ordenados.find((h) => h.fechaVigencia > hoy);
+                    return (
+                      <div className="mt-2.5 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-800 flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5 font-medium">
+                          <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+                          {futura
+                            ? `Subida programada: ${formatEuro(futura.rentaMensual)}/mes desde ${futura.fechaVigencia}`
+                            : `${ordenados.length} cambio(s) de cuota en histórico`}
+                        </span>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Nota histórica para AEAT */}
+                  {(contrato.estado === 'FINALIZADO' || contrato.estado === 'RESCINDIDO' || contrato.esVigente === false) && (
+                    <div className="mt-2.5 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
+                      <strong>Histórico · Conservado para Hacienda (AEAT).</strong>{' '}
+                      {contrato.motivoBaja ? `Motivo: ${contrato.motivoBaja}.` : 'Sus datos y pagos se mantienen para futuras declaraciones.'}
+                    </div>
+                  )}
                 </div>
 
                 {/* GAP 2: Ciclo contractual (modalidad, anexos, finalización, finiquito) */}
@@ -429,8 +563,8 @@ export const FormalizacionSection: React.FC<FormalizacionSectionProps> = ({
                 />
 
                 {/* Acciones del Contrato */}
-                <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
+                <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       onClick={() => imprimirContratoPDF(contrato)}
                       title="Imprimir o Descargar Contrato en PDF"
@@ -438,6 +572,39 @@ export const FormalizacionSection: React.FC<FormalizacionSectionProps> = ({
                     >
                       <Printer className="w-4 h-4" />
                     </button>
+                    {puedeEditar && contrato.estado !== 'CANCELADO' && (
+                      <button
+                        type="button"
+                        onClick={() => setModalGestion({ modo: 'EDITAR_FECHAS', contrato })}
+                        title="Modificar fecha de inicio o fin y recalcular automáticamente las mensualidades"
+                        className="px-2.5 py-1.5 text-blue-800 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Calendar className="w-3.5 h-3.5 shrink-0" />
+                        <span>Editar fechas</span>
+                      </button>
+                    )}
+                    {puedeEditar && contrato.esVigente !== false && contrato.estado !== 'FINALIZADO' && contrato.estado !== 'RESCINDIDO' && contrato.estado !== 'CANCELADO' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setModalGestion({ modo: 'ACTUALIZAR_RENTA', contrato })}
+                          title="Actualizar renta desde fecha futura sin alterar pagos pasados"
+                          className="px-2.5 py-1.5 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+                          <span>Subir renta</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setModalGestion({ modo: 'BAJA_REEMPLAZO', contrato })}
+                          title="Dar de baja / Cambio de inquilino (conserva pagos para Hacienda)"
+                          className="px-2.5 py-1.5 text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <UserMinus className="w-3.5 h-3.5 shrink-0" />
+                          <span>Baja / Cambio</span>
+                        </button>
+                      </>
+                    )}
                     {puedeEditar && onRecomercializarContrato && contrato.estado !== 'CANCELADO' && (
                       <button
                         onClick={() => onRecomercializarContrato(contrato)}
@@ -488,6 +655,20 @@ export const FormalizacionSection: React.FC<FormalizacionSectionProps> = ({
             );
           })}
         </div>
+      )}
+
+      {/* Modal de contrato anterior / actualización de renta / baja y cambio de inquilino */}
+      {modalGestion && (
+        <GestionContratoHistoricoModal
+          modo={modalGestion.modo}
+          abierto={Boolean(modalGestion)}
+          onCerrar={() => setModalGestion(null)}
+          inmuebles={inmuebles}
+          contrato={modalGestion.contrato}
+          currentUser={currentUser}
+          onGuardarContrato={onSaveContrato ?? (async (c) => { await saveContratoFirestore(c); })}
+          onExito={(msg) => avisarOperacion({ tipo: 'exito', mensaje: msg })}
+        />
       )}
     </div>
   );

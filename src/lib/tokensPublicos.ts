@@ -97,3 +97,15 @@ export function resolverTokensPublicosDesdeUrl(url: string): TokensPublicosResue
   const parsed = new URL(url, 'http://localhost');
   return resolverTokensPublicos({ pathname: parsed.pathname, hash: parsed.hash, search: parsed.search });
 }
+
+/** Genera un token de capacidad no predecible de 128 bits (Web Crypto) con prefijo. */
+export function generarTokenCapacidad(prefijo: string): string {
+  const bytes = new Uint8Array(16);
+  const cryptoApi = globalThis.crypto;
+  if (!cryptoApi || typeof cryptoApi.getRandomValues !== 'function') {
+    throw new Error('Web Crypto no está disponible para generar un token seguro.');
+  }
+  cryptoApi.getRandomValues(bytes);
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${prefijo}-${hex}`;
+}

@@ -293,7 +293,7 @@ export const PolizasSegurosSection: React.FC<PolizasSegurosSectionProps> = ({
             {modo === 'PROPIETARIO' && <span className="text-xs font-bold bg-blue-100 text-blue-800 px-2 py-0.5 rounded-full">PROPIETARIO</span>}
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Circuito completo: Póliza → Vencimiento → Alerta (60/45/30/15) → Renovación → Comparación → Histórico. Elemento patrimonial con ciclo de vida.
+            Todos tus seguros centralizados en un solo lugar: avisos antes de vencer, registro del importe de renovación y comparativa de alternativas más económicas o más completas.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -510,10 +510,11 @@ export const PolizasSegurosSection: React.FC<PolizasSegurosSectionProps> = ({
                         setRenovacionPoliza(pol);
                         setIsRenovacionOpen(true);
                       }}
-                      className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold rounded-lg flex items-center gap-1"
-                      title="Comprobar renovación"
+                      className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold rounded-lg flex items-center gap-1 cursor-pointer"
+                      title="Indicar importe de renovación y comparar alternativas"
                     >
                       <Clock className="w-3.5 h-3.5" />
+                      <span>Renovar</span>
                     </button>
                   </div>
                   <div className="flex items-center gap-1">
@@ -589,6 +590,7 @@ export const PolizasSegurosSection: React.FC<PolizasSegurosSectionProps> = ({
             setRenovacionPoliza(null);
           }}
           poliza={renovacionPoliza}
+          inmueble={inmuebles.find((i) => i.id === renovacionPoliza.inmuebleId)}
           currentUser={currentUser}
           onSave={handleSavePoliza}
         />

@@ -1,0 +1,262 @@
+[
+  {
+    "monthlyRent": 500,
+    "ownershipPercentageUser2": 0,
+    "amortizationAmount": 1125,
+    "purchasePrice": 50000,
+    "ownershipPercentageUser1": 100,
+    "expensesIBI": 350.32,
+    "expensesCommunity": 0,
+    "id": "prop_1783441481122_0",
+    "cadastralReference": "4470201YH0047S0004PK",
+    "contract": {
+      "endDate": "2027-01-01",
+      "startDate": "2022-01-01",
+      "monthlyRent": 500
+    },
+    "expensesRepairs": 0,
+    "expensesInsurance": 216.19,
+    "documents": [],
+    "yearlyFinancials": {
+      "2026": {
+        "monthlyMortgagePayment": 0,
+        "currentValue": 155000,
+        "purchaseExpenses": 11000,
+        "mortgageDebt": 0,
+        "purchasePrice": 50000
+      }
+    },
+    "address": "CL MARCELINA 0044 01 03 TORREVIEJA",
+    "owner": "user1",
+    "landValuePercent": 25,
+    "registrationDate": "7/7/2026",
+    "tenantName": "GLORIA IZQUIERDO TAPIA, ADRIAN FERNANDEZ MANCHA",
+    "tenantDni": "46852952C, 71459560D"
+  },
+  {
+    "expensesCommunity": 420,
+    "registrationDate": "7/7/2026",
+    "id": "prop_1783441481122_1",
+    "purchasePrice": 46500,
+    "ownershipPercentageUser2": 100,
+    "monthlyRent": 730,
+    "landValuePercent": 25,
+    "expensesRepairs": 0,
+    "yearlyFinancials": {
+      "2026": {
+        "currentValue": 170000,
+        "purchasePrice": 46500,
+        "isManual": true,
+        "purchaseExpenses": 11500,
+        "mortgageDebt": 0,
+        "monthlyMortgagePayment": 0
+      }
+    },
+    "owner": "user2",
+    "expensesIBI": 207.97,
+    "address": "AV CONDE DE LUMIARES 0010 1 01 A Alicante apto. 1",
+    "contract": {
+      "monthlyRent": 730,
+      "startDate": "2026-09-07"
+    },
+    "ownershipPercentageUser1": 0,
+    "cadastralReference": "9388505YH1498G0006QK",
+    "tenantHistory": [
+      {
+        "tenantName": "CARLOS STIVEN BEDOYA DIAZ",
+        "pdfName": "Whatsapp Scan 13 de septiembre de 2026 at 19.48.25.pdf",
+        "startDate": "2026-10-03",
+        "endDate": "2026-09-07",
+        "pdfSize": "6.26 MB",
+        "tenantDni": "Y9258200R",
+        "id": "rec_init_prop_1783441481122_1",
+        "monthlyRent": 700
+      },
+      {
+        "id": "rec_tenant_1789481219082",
+        "tenantName": "Renzo Paolo Calvay Cordova, Paola Raquel Gonzales Carvajal",
+        "monthlyRent": 730,
+        "tenantDni": "Z5285696A, Z2262349M",
+        "startDate": "2026-09-07"
+      }
+    ],
+    "tenantName": "Renzo Paolo Calvay Cordova, Paola Raquel Gonzales Carvajal",
+    "documents": [],
+    "amortizationAmount": 1046.25,
+    "expensesInsurance": 892.65,
+    "tenantDni": "Z5285696A, Z2262349M",
+    "monthlyMortgagePayment": 0,
+    "mortgageTermYears": 0,
+    "mortgageInterestRate": 0,
+    "mortgageDebt": 0,
+    "currentValue": 170000
+  },
+  {
+    "amortizationAmount": 945,
+    "monthlyMortgagePayment": 164.55,
+    "purchasePrice": 42000,
+    "mortgageStartDate": "2026-08-01",
+    "expensesCommunity": 360.36,
+    "expensesIBI": 189.35,
+    "tenantDni": "Y6059130R",
+    "registrationDate": "7/7/2026",
+    "mortgageTermYears": 27,
+    "id": "prop_1783441481122_2",
+    "cadastralReference": "3132101WF3733S0040EI",
+    "expensesRepairs": 0,
+    "yearlyFinancials": {
+      "2026": {
+        "monthlyMortgagePayment": 164.55,
+        "mortgageDebt": 38220.48,
+        "isManual": true,
+        "purchasePrice": 42000,
+        "currentValue": 120000,
+        "purchaseExpenses": 6500
+      }
+    },
+    "documents": [],
+    "address": "CL ESPAÑOLA (CB) 0040 A 02 10 VICAR",
+    "monthlyRent": 500,
+    "mortgageInterestRate": 2.7,
+    "mortgageDebt": 38220.48,
+    "owner": "user1",
+    "tenantName": "YASSINE LEMAATI",
+    "expensesInsurance": 398.16999999999996,
+    "landValuePercent": 25,
+    "ownershipPercentageUser2": 50,
+    "currentValue": 120000,
+    "ownershipPercentageUser1": 50
+  },
+  {
+    "yearlyFinancials": {
+      "2026": {
+        "purchasePrice": 135000,
+        "currentValue": 170000,
+        "purchaseExpenses": 12800,
+        "monthlyMortgagePayment": 408.13,
+        "mortgageDebt": 106266.06,
+        "isManual": true
+      }
+    },
+    "tenantDni": "X8739448T, Z0380525H",
+    "owner": "user1",
+    "mortgageInterestRate": 2.15,
+    "amortizationAmount": 3037.5,
+    "registrationDate": "7/7/2026",
+    "ownershipPercentageUser1": 50,
+    "expensesInsurance": 657.3,
+    "ownershipPercentageUser2": 50,
+    "expensesRepairs": 521.7,
+    "monthlyRent": 620,
+    "cadastralReference": "5209801XG0250N0068QG",
+    "id": "prop_1783441481122_3",
+    "currentValue": 170000,
+    "mortgageStartDate": "2026-08-01",
+    "tenantName": "ANOUAR CHAIRI EL HAMMANI, HOUDA MALKI",
+    "expensesCommunity": 1933.6999999999998,
+    "landValuePercent": 25,
+    "documents": [],
+    "mortgageTermYears": 29,
+    "purchasePrice": 135000,
+    "monthlyMortgagePayment": 408.13,
+    "mortgageDebt": 106266.06,
+    "expensesIBI": 512.65,
+    "address": "AV CAÑADA JULIAN 0006 101 C2 VERA",
+    "contract": {
+      "monthlyRent": 620,
+      "startDate": "2025-12-01"
+    }
+  },
+  {
+    "expensesInsurance": 486.12,
+    "address": "CALLE OLIVOS 7 1°C",
+    "contract": {
+      "startDate": "2025-09-01",
+      "monthlyRent": 550
+    },
+    "id": "prop_1783442545992",
+    "amortizationAmount": 1012.5,
+    "registrationDate": "7/7/2026",
+    "monthlyRent": 550,
+    "documents": [],
+    "ownershipPercentageUser2": 50,
+    "landValuePercent": 25,
+    "expensesRepairs": 0,
+    "yearlyFinancials": {
+      "2026": {
+        "currentValue": 100000,
+        "purchasePrice": 45000,
+        "monthlyMortgagePayment": 0,
+        "mortgageDebt": 0,
+        "purchaseExpenses": 6500,
+        "isManual": true
+      }
+    },
+    "expensesIBI": 418.27,
+    "cadastralReference": "",
+    "expensesCommunity": 445.68,
+    "purchasePrice": 45000,
+    "tenantName": "Malick Toure",
+    "owner": "user1",
+    "tenantDni": "",
+    "ownershipPercentageUser1": 50,
+    "currentValue": 100000,
+    "mortgageTermYears": 0,
+    "mortgageDebt": 0,
+    "mortgageInterestRate": 0,
+    "monthlyMortgagePayment": 0
+  },
+  {
+    "registrationDate": "7/7/2026",
+    "expensesRepairs": 0,
+    "owner": "user2",
+    "address": "Av conde de Lumiares 10 1a Alicante apto 2",
+    "landValuePercent": 25,
+    "cadastralReference": "9388505YH1498G0006QK",
+    "purchasePrice": 0,
+    "id": "prop_1783442822113",
+    "expensesInsurance": 0,
+    "ownershipPercentageUser2": 100,
+    "contract": {
+      "startDate": "2026-02-07",
+      "monthlyRent": 730
+    },
+    "amortizationAmount": 0,
+    "expensesIBI": 0,
+    "expensesCommunity": 0,
+    "tenantDni": "Z2433263Y, Z2433351W",
+    "monthlyRent": 730,
+    "documents": [],
+    "ownershipPercentageUser1": 0,
+    "tenantName": "José gregorio Rodríguez Duarte, Katherine Dayana Sánchez Gandica"
+  },
+  {
+    "expensesCommunity": 0,
+    "amortizationAmount": 4650,
+    "id": "prop_1783443421833",
+    "address": "Camino Helecho 6 CP: 03699 Alicante",
+    "purchasePrice": 155000,
+    "yearlyFinancials": {
+      "2026": {
+        "mortgageDebt": 0,
+        "purchaseExpenses": 0,
+        "monthlyMortgagePayment": 0,
+        "purchasePrice": 155000,
+        "currentValue": 250000
+      }
+    },
+    "documents": [],
+    "tenantDni": "",
+    "landValuePercent": 0,
+    "owner": "user1",
+    "registrationDate": "7/7/2026",
+    "expensesRepairs": 0,
+    "monthlyRent": 0,
+    "cadastralReference": "",
+    "tenantName": "",
+    "ownershipPercentageUser1": 50,
+    "ownershipPercentageUser2": 50,
+    "expensesInsurance": 0,
+    "expensesIBI": 0
+  }
+]

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { UserPlus, X } from 'lucide-react';
+import { ArrowLeft, UserPlus, X } from 'lucide-react';
 import {
   SectionType,
   Candidato,
@@ -38,6 +38,7 @@ import {
   ModulosConfig,
   RolDefinicion,
   TrabajoProfesional,
+  PolizaSeguro,
 } from './types';
 import {
   INITIAL_CANDIDATOS,
@@ -59,6 +60,10 @@ import {
   generarPeriodosParaContrato,
   actualizarEstadosVencimiento,
 } from './utils/cobrosEngine';
+import {
+  reconciliarCobrosAnualizadosImportados,
+  repararContratosRentasyncSinApunteAnual,
+} from './lib/importExport/migracionRentasync';
 import {
   crearGastoRecurrente,
   generarGastosRecurrentes,
@@ -93,6 +98,7 @@ import {
   subscribeLeadsInmobiliarios,
   subscribeAseguradoras,
   subscribeSolicitudesSeguro,
+  subscribePolizasSeguras,
   subscribeGmailConfig,
   subscribeUsuarios,
   subscribeProfesionales,
@@ -153,9 +159,10 @@ import type { SolicitudBaja } from './utils/cicloPatrimonialEngine';
 import { procesarSnapshotInmuebles } from './lib/snapshotInmueblesCache';
 import { esUsuarioMaster } from './lib/adminUsuarios';
 import { ambitosInmueblesParcialesActivosDe, inmueblesParcialesActivosDe, inmueblesParcialesEscrituraDe, propietariosGestionadosDe } from './lib/carterasGestion';
-import { detectarCambioTitularidad } from './lib/titularidadInmueble';
+import { detectarCambioTitularidad, puedeLeerTitularidadesDe } from './lib/titularidadInmueble';
 import { asignarTitularesAlta, type TitularesAltaInmueble } from './lib/altaInmuebleTitulares';
-import { guardarTitularidad } from './lib/titularidadesFirestore';
+import { guardarTitularidad, subscribeTitularidadesEscopo } from './lib/titularidadesFirestore';
+import { clavesTitularidadesIndexadas } from './utils/titularidadesEngine';
 import { resolverTokensPublicos } from './lib/tokensPublicos';
 import {
   persistirMejorEsfuerzo,
@@ -204,7 +211,6 @@ import { InicioSection } from './components/sections/InicioSection';
 import { InmueblesSection } from './components/sections/InmueblesSection';
 import { CandidatosSection } from './components/sections/CandidatosSection';
 import { NuevoCandidatoSection } from './components/sections/NuevoCandidatoSection';
-import { CuestionarioSection } from './components/sections/CuestionarioSection';
 import { AnalisisSection } from './components/sections/AnalisisSection';
 import { ConfiguracionSection } from './components/sections/ConfiguracionSection';
 import { DatosSection } from './components/sections/DatosSection';
@@ -214,10 +220,27 @@ import { TutorialPlayer } from './components/experiencia/TutorialPlayer';
 import { servicioProgresoTutoriales } from './lib/progresoTutorialesFirestore';
 import { contextoDesdeUsuario, ejecutarConsultaERP, iniciarTutorial, obtenerTutorial, crearProveedorGeminiRemoto, type AccionHost, type ExperienceContext, type ResultadoConsultaERP } from './experiencia';
 import type { SesionTutorial } from './experiencia';
-import { SolicitudesSection } from './components/sections/SolicitudesSection';
 import { PreseleccionadosSection } from './components/sections/PreseleccionadosSection';
 import { FormalizacionSection } from './components/sections/FormalizacionSection';
-import { CobrosSection } from './components/sections/CobrosSection';
+import { IngresosYGastosSection } from './components/sections/IngresosYGastosSection';
+import { OwnerPortfolioDashboard } from './components/sections/OwnerPortfolioDashboard';
+import { HubPropietarioView } from './components/sections/HubPropietarioView';
+import { BuscadorAccionesModal } from './components/common/BuscadorAccionesModal';
+import { FavoritosPropietarioBar } from './components/common/FavoritosPropietarioBar';
+import { GestionContratoHistoricoModal } from './components/modals/GestionContratoHistoricoModal';
+import {
+  MAX_FAVORITOS_PROPIETARIO,
+  cargarFavoritosPropietario,
+  cargarRecientesPropietario,
+  esHubPropietario,
+  guardarFavoritosPropietario,
+  hubPadreDeSeccion,
+  registrarRecientePropietario,
+  type AccionBuscadorDef,
+} from './navegacion/hubsPropietario';
+import { construirNotificacionesApp } from './components/notifications/NotificacionesBell';
+import { VerificarJustificanteModal } from './components/modals/VerificarJustificanteModal';
+import type { CobroPeriodo, Titularidad } from './types';
 // BLOQUE B — Tesorería (integración canónica 2026-09-20)
 import { TesoreriaSection } from './components/sections/TesoreriaSection';
 // BLOQUE E (reconciliado): gestión de inquilinos y suministros (gestor)
@@ -279,7 +302,6 @@ import type {
   OrdenPago,
 } from './tesoreria/tipos';
 import { FinanciacionSection } from './components/sections/FinanciacionSection';
-import { GastosSection } from './components/sections/GastosSection';
 import { FiscalidadSection } from './components/sections/FiscalidadSection';
 import { InformesSection } from './components/sections/InformesSection';
 import { ConciliacionBancariaSection } from './components/sections/ConciliacionBancariaSection';
@@ -292,8 +314,6 @@ import { SeguroImpagoSection } from './components/sections/SeguroImpagoSection';
 import { IncidenciasSection } from './components/sections/IncidenciasSection';
 import { OperacionesSection } from './components/sections/OperacionesSection';
 import { PropietariosSection } from './components/sections/PropietariosSection';
-
-import { AdministracionSection } from './components/sections/AdministracionSection';
 import { PropietarioPortalSection } from './components/sections/PropietarioPortalSection';
 import { ProfesionalPortalSection } from './components/sections/ProfesionalPortalSection';
 import { InversionSection } from './components/sections/InversionSection';
@@ -336,15 +356,48 @@ import { ejecutarOperacion } from './feedback/operaciones';
 import { incidenciasNoCerradas } from './utils/operacionesEngine';
 import { permisosTitulares } from './utils/permisosTitulares';
 import { fichasVisiblesDelPropietario } from './lib/titularesModelo';
+import { PoliticaPrivacidadModal } from './components/privacidad/PoliticaPrivacidadModal';
+import {
+  tienePrivacidadAceptada,
+  type PerfilPrivacidad,
+} from './privacidad/politicaPrivacidad';
+import {
+  aplicarAceptacionPrivacidadUsuario,
+  guardarAceptacionPrivacidadUsuario,
+} from './lib/privacidadFirestore';
+import type { RelacionesCandidato } from './privacidad/retencionRGPD';
+import { cabecerasIA, fetchIA } from './lib/clienteIA';
+
+const CLAVES_LOCALSTORAGE_PERSONALES_LEGACY = [
+  'rentselect_propietarios',
+  'rentselect_candidatos',
+  'rentselect_inmuebles',
+  'rentselect_solicitudes',
+  'rentselect_invitaciones',
+  'rentselect_slots',
+  'rentselect_solicitudes_doc',
+  'rentselect_contratos',
+  'rentselect_solicitudes_seguro',
+] as const;
 
 // Route guard por perfil (fuente única; la reutiliza la capa de ayuda/tutoriales §6 sin duplicarla)
 const SECCIONES_PROPIETARIO: SectionType[] = [
   'dashboard',
+  'hub_viviendas',
+  'hub_economico',
+  'hub_alquiler',
+  'hub_operaciones',
   'propietarios',
   // PROPIETARIOS / TITULARES para el propietario: su ficha de titular (antes no tenía entrada).
   'titulares',
   'inmuebles',
   'inversion',
+  // PROPIETARIO gestiona todo el ciclo de vida de sus viviendas: captación, candidatos,
+  // visitas, estudio de seguro de impago, análisis, contratos y gestión diaria/fiscal.
+  'candidatos',
+  'preseleccionados',
+  'seguro_impago',
+  'analisis',
   'formalizacion',
   'cobros',
   // BLOQUE B — "Mis Liquidaciones" en el portal del propietario
@@ -372,68 +425,30 @@ const SECCIONES_PROFESIONAL: SectionType[] = ['administracion', 'inmuebles', 'in
 
 export default function App() {
   const [activeSection, setActiveSection] = useState<SectionType>('inicio');
+  const [abrirNuevoMovimientoSeq, setAbrirNuevoMovimientoSeq] = useState<number>(0);
   const [inmuebleContextualIA, setInmuebleContextualIA] = useState<string | null>(null);
+
+  const handleIrANuevoIngresoOGasto = () => {
+    setActiveSection('cobros');
+    setAbrirNuevoMovimientoSeq((prev) => prev + 1);
+  };
 
   const [altaInmuebleDesdePropietarioId, setAltaInmuebleDesdePropietarioId] = useState<string | null>(null);
   // BLOQUE 1 — filtro contextual de pólizas cuando se navega desde el centro
   // operativo de un inmueble (enlace, no duplicación de la sección de seguros).
   const [filtroPolizasInmuebleId, setFiltroPolizasInmuebleId] = useState<string | undefined>(undefined);
-  const [propietarios, setPropietarios] = useState<Propietario[]>(() => {
-    try {
-      const cached = localStorage.getItem('rentselect_propietarios');
-      if (cached) return JSON.parse(cached);
-    } catch (e) {}
-    return INITIAL_PROPIETARIOS;
-  });
-  const [candidatos, setCandidatos] = useState<Candidato[]>(() => {
-    try {
-      const cached = localStorage.getItem('rentselect_candidatos');
-      if (cached) return JSON.parse(cached);
-    } catch (e) {}
-    return INITIAL_CANDIDATOS;
-  });
-  const [inmuebles, setInmuebles] = useState<Inmueble[]>(() => {
-    try {
-      const cached = localStorage.getItem('rentselect_inmuebles');
-      if (cached) return JSON.parse(cached);
-    } catch (e) {}
-    return INITIAL_INMUEBLES;
-  });
-  const [solicitudes, setSolicitudes] = useState<SolicitudAlquiler[]>(() => {
-    try {
-      const cached = localStorage.getItem('rentselect_solicitudes');
-      if (cached) return JSON.parse(cached);
-    } catch (e) {}
-    return INITIAL_SOLICITUDES;
-  });
-  const [invitaciones, setInvitaciones] = useState<InvitacionVisita[]>(() => {
-    try {
-      const cached = localStorage.getItem('rentselect_invitaciones');
-      if (cached) return JSON.parse(cached);
-    } catch (e) {}
-    return INITIAL_INVITACIONES;
-  });
-  const [slots, setSlots] = useState<VisitSlot[]>(() => {
-    try {
-      const cached = localStorage.getItem('rentselect_slots');
-      if (cached) return JSON.parse(cached);
-    } catch (e) {}
-    return INITIAL_VISIT_SLOTS;
-  });
-  const [solicitudesDoc, setSolicitudesDoc] = useState<SolicitudDocumentacion[]>(() => {
-    try {
-      const cached = localStorage.getItem('rentselect_solicitudes_doc');
-      if (cached) return JSON.parse(cached);
-    } catch (e) {}
-    return INITIAL_SOLICITUDES_DOC;
-  });
-  const [contratos, setContratos] = useState<ContratoFormalizacion[]>(() => {
-    try {
-      const cached = localStorage.getItem('rentselect_contratos');
-      if (cached) return JSON.parse(cached);
-    } catch (e) {}
-    return INITIAL_CONTRATOS;
-  });
+  // FASE 3 PRIVACIDAD: no se leen ni se persisten colecciones con datos
+  // personales/patrimoniales en localStorage del navegador; viven en memoria
+  // durante la sesión autenticada y se obtienen desde Firestore.
+  const [propietarios, setPropietarios] = useState<Propietario[]>(INITIAL_PROPIETARIOS);
+  const [candidatos, setCandidatos] = useState<Candidato[]>(INITIAL_CANDIDATOS);
+  const [inmuebles, setInmuebles] = useState<Inmueble[]>(INITIAL_INMUEBLES);
+  const [titularidadesPortfolio, setTitularidadesPortfolio] = useState<Titularidad[]>([]);
+  const [solicitudes, setSolicitudes] = useState<SolicitudAlquiler[]>(INITIAL_SOLICITUDES);
+  const [invitaciones, setInvitaciones] = useState<InvitacionVisita[]>(INITIAL_INVITACIONES);
+  const [slots, setSlots] = useState<VisitSlot[]>(INITIAL_VISIT_SLOTS);
+  const [solicitudesDoc, setSolicitudesDoc] = useState<SolicitudDocumentacion[]>(INITIAL_SOLICITUDES_DOC);
+  const [contratos, setContratos] = useState<ContratoFormalizacion[]>(INITIAL_CONTRATOS);
   // FASE 2.0: gastos (explotación vs financiación). Colección nueva, sin caché local.
   const [gastos, setGastos] = useState<Gasto[]>([]);
   // FASE 2.2: plantillas de gastos recurrentes.
@@ -450,13 +465,10 @@ export default function App() {
   const [leadsInmobiliarios, setLeadsInmobiliarios] = useState<LeadInmobiliario[]>([]);
   const [nuevoExpedienteCtx, setNuevoExpedienteCtx] = useState<ContextoNuevoExpediente | null>(null);
   const [aseguradoras, setAseguradoras] = useState<ConfiguracionAseguradora[]>(INITIAL_ASEGURADORAS);
-  const [solicitudesSeguro, setSolicitudesSeguro] = useState<SolicitudSeguroImpago[]>(() => {
-    try {
-      const cached = localStorage.getItem('rentselect_solicitudes_seguro');
-      if (cached) return JSON.parse(cached);
-    } catch (e) {}
-    return INITIAL_SOLICITUDES_SEGURO;
-  });
+  const [solicitudesSeguro, setSolicitudesSeguro] = useState<SolicitudSeguroImpago[]>(INITIAL_SOLICITUDES_SEGURO);
+  const [guardandoPrivacidad, setGuardandoPrivacidad] = useState(false);
+  const [errorPrivacidad, setErrorPrivacidad] = useState('');
+  const [polizasSeguros, setPolizasSeguros] = useState<PolizaSeguro[]>([]);
   const [gmailConfig, setGmailConfig] = useState<GmailIntegracionConfig>(INITIAL_GMAIL_CONFIG);
   const [userProfile, setUserProfile] = useState<UserProfile>(INITIAL_USER_PROFILE);
 
@@ -545,6 +557,74 @@ export default function App() {
 
   // Sesión y autenticación real con Firebase Authentication
   const [currentUser, setCurrentUser] = useState<UsuarioApp | null>(null);
+  const [showBuscadorAcciones, setShowBuscadorAcciones] = useState(false);
+  const [buscadorModoPersonalizar, setBuscadorModoPersonalizar] = useState(false);
+  const [favoritosPropietarioIds, setFavoritosPropietarioIds] = useState<string[]>([]);
+  const [recientesPropietarioIds, setRecientesPropietarioIds] = useState<string[]>([]);
+  const [showModalContratoAnteriorGlobal, setShowModalContratoAnteriorGlobal] = useState(false);
+
+  useEffect(() => {
+    if (!currentUser?.id || currentUser.tipoPerfil !== 'PROPIETARIO') {
+      setFavoritosPropietarioIds([]);
+      setRecientesPropietarioIds([]);
+      return;
+    }
+    setFavoritosPropietarioIds(cargarFavoritosPropietario(currentUser.id));
+    setRecientesPropietarioIds(cargarRecientesPropietario(currentUser.id));
+  }, [currentUser?.id, currentUser?.tipoPerfil]);
+
+  useEffect(() => {
+    if (!currentUser || currentUser.tipoPerfil !== 'PROPIETARIO') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setBuscadorModoPersonalizar(false);
+        setShowBuscadorAcciones((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [currentUser]);
+
+  const abrirBuscadorAcciones = (modoPersonalizar = false) => {
+    setBuscadorModoPersonalizar(modoPersonalizar);
+    setShowBuscadorAcciones(true);
+  };
+
+  const handleToggleFavoritoPropietario = (accionId: string) => {
+    if (!currentUser?.id) return;
+    setFavoritosPropietarioIds((prev) => {
+      const existe = prev.includes(accionId);
+      const next = existe
+        ? prev.filter((id) => id !== accionId)
+        : prev.length < MAX_FAVORITOS_PROPIETARIO
+        ? [...prev, accionId]
+        : prev;
+      guardarFavoritosPropietario(currentUser.id, next);
+      return next;
+    });
+  };
+
+  const handleEjecutarAccionBuscador = (accion: AccionBuscadorDef) => {
+    if (currentUser?.id) {
+      setRecientesPropietarioIds(registrarRecientePropietario(currentUser.id, accion.id));
+    }
+    if (accion.accionDirecta === 'nuevo_gasto_ingreso') {
+      handleIrANuevoIngresoOGasto();
+      return;
+    }
+    if (accion.accionDirecta === 'nuevo_contrato_anterior') {
+      setShowModalContratoAnteriorGlobal(true);
+      return;
+    }
+    if (accion.accionDirecta === 'nuevo_candidato') {
+      setShowNuevoCandidatoModal(true);
+      return;
+    }
+    if (accion.section) {
+      setActiveSection(accion.section);
+    }
+  };
 
   // BLOQUE 10 · UX-2 — ESTADO DE DATOS: las lecturas del host arrancan en CARGANDO
   // y terminan en LISTO o ERROR; `intento` es el contador de reintento real que
@@ -599,7 +679,7 @@ export default function App() {
             return prev === 'inicio' ? 'administracion' : prev;
           }
           if (usuarioApp.tipoPerfil === 'PROPIETARIO') {
-            return 'propietarios';
+            return 'dashboard';
           }
           if (usuarioApp.tipoPerfil === 'PROFESIONAL') {
             return 'administracion';
@@ -764,6 +844,33 @@ export default function App() {
     }
     return [];
   }, [currentUser, propietarios, titularesAmbito]);
+
+  // Suscripción acotada a titularidades reales del ámbito para que el Panel Principal
+  // reparta los ingresos/gastos con los porcentajes vigentes exactos (N-TITULARES).
+  const viviendasConTitularidadesApp = useMemo(() => {
+    if (!currentUser || currentUser.tipoPerfil !== 'PROPIETARIO') return [];
+    const pid = currentUser.propietarioId;
+    return scopedInmuebles.filter((inm) => puedeLeerTitularidadesDe(inm, pid));
+  }, [currentUser, scopedInmuebles]);
+  const viviendasConTitularidadesAppRef = React.useRef(viviendasConTitularidadesApp);
+  viviendasConTitularidadesAppRef.current = viviendasConTitularidadesApp;
+  const clavesTitularidadesPortfolio = useMemo(
+    () =>
+      clavesTitularidadesIndexadas(viviendasConTitularidadesApp)
+        .map((c) => c.clave)
+        .join('|'),
+    [viviendasConTitularidadesApp]
+  );
+  useEffect(() => {
+    if (!clavesTitularidadesPortfolio) {
+      setTitularidadesPortfolio([]);
+      return;
+    }
+    return subscribeTitularidadesEscopo(
+      { inmuebles: viviendasConTitularidadesAppRef.current },
+      setTitularidadesPortfolio
+    );
+  }, [clavesTitularidadesPortfolio]);
 
   const scopedContratos = useMemo(() => {
     if (!currentUser) return [];
@@ -964,6 +1071,66 @@ export default function App() {
     }).length;
   }, [scopedCobros]);
 
+  const [showVerificarJustificanteModal, setShowVerificarJustificanteModal] = useState(false);
+
+  const handleConfirmarCobroBanco = React.useCallback(async (cobro: CobroPeriodo) => {
+    const ctr = scopedContratos.find((c) => c.id === cobro.contratoId);
+    if (!ctr) return;
+    const ahora = new Date().toISOString();
+    const registroCobros = (ctr.registroCobros || []).map((c) => {
+      if (c.id !== cobro.id) return c;
+      return {
+        ...c,
+        pendienteCorroborarBanco: false,
+        estado: 'VERIFICADO' as const,
+        ultimaModificacion: ahora,
+        observaciones: 'Corroborado con el banco.',
+        historialCambios: [
+          ...(c.historialCambios || []),
+          {
+            id: `hist_conf_${Date.now()}`,
+            fecha: ahora,
+            usuarioId: currentUser?.id,
+            usuarioNombre: currentUser?.nombre || 'Propietario',
+            accion: 'Pago corroborado en banco',
+            estadoAnterior: c.estado,
+            estadoNuevo: 'VERIFICADO' as const,
+          },
+        ],
+      };
+    });
+    const contratoActualizado: ContratoFormalizacion = {
+      ...ctr,
+      registroCobros,
+      fechaActualizacion: ahora,
+    };
+    try {
+      await saveContratoFirestore(contratoActualizado);
+      setContratos((prev) =>
+        prev.map((c) => (c.id === contratoActualizado.id ? contratoActualizado : c))
+      );
+      avisarOperacion({
+        tipo: 'exito',
+        mensaje: `Ingreso de ${cobro.nombreMes} corroborado en el banco.`,
+      });
+    } catch (err) {
+      avisarOperacion({
+        tipo: 'error',
+        mensaje: err instanceof Error ? err.message : 'No se pudo corroborar el ingreso en el banco.',
+      });
+    }
+  }, [scopedContratos, currentUser]);
+
+  const notificacionesApp = useMemo(
+    () =>
+      construirNotificacionesApp({
+        cobros: scopedCobros,
+        incidencias: scopedIncidencias,
+        contratos: scopedContratos,
+      }),
+    [scopedCobros, scopedIncidencias, scopedContratos]
+  );
+
   const scopedCandidatos = useMemo(() => {
     if (!currentUser) return [];
     if (currentUser.tipoPerfil === 'ADMINISTRADOR') return candidatos;
@@ -997,7 +1164,7 @@ export default function App() {
   const tutorialActivo = sesionTutorial ? obtenerTutorial(sesionTutorial.tutorialId) : undefined;
   // §6 F4: proveedor IA (Gemini vía servidor; sin clave → el motor cae al resolutor local) y
   // ejecución de acciones validadas del asistente con los medios del host (route guard intacto).
-  const proveedorIA = useMemo(() => crearProveedorGeminiRemoto(), []);
+  const proveedorIA = useMemo(() => crearProveedorGeminiRemoto(fetchIA), []);
   const mainRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (activeSection !== 'inmuebles') setInmuebleContextualIA(null);
@@ -1151,64 +1318,6 @@ export default function App() {
     // suscribe aquí: vive en el efecto autenticado. Las vistas anónimas
     // resuelven la ficha pública mínima por id (efecto R3 posterior).
 
-    const unsubscribeInv = subscribeInvitaciones(conDatos<InvitacionVisita[]>('invitaciones', (data) => {
-      if (data && data.length > 0) {
-        setInvitaciones(data);
-        try { localStorage.setItem('rentselect_invitaciones', JSON.stringify(data)); } catch (e) {}
-      }
-    }));
-
-    const unsubscribeSlot = subscribeVisitSlots(conDatos<VisitSlot[]>('slots_visita', (data) => {
-      if (data && data.length > 0) {
-        setSlots(data);
-        try { localStorage.setItem('rentselect_slots', JSON.stringify(data)); } catch (e) {}
-      }
-    }));
-
-    const unsubscribeDoc = subscribeSolicitudesDoc((data) => {
-      if (data && data.length > 0) {
-        setSolicitudesDoc(data);
-        try { localStorage.setItem('rentselect_solicitudes_doc', JSON.stringify(data)); } catch (e) {}
-      }
-      // Auto-sync incoming Firestore docs into local candidate profiles
-      if (data && data.length > 0) {
-        setCandidatos((currentCandidates) => {
-          let updatedList = [...currentCandidates];
-          data.forEach((solDoc) => {
-            const { updatedCandidates } = syncCandidateWithSolicitudDoc(solDoc, updatedList);
-            updatedList = updatedCandidates;
-          });
-          return updatedList;
-        });
-
-        // Also update open modal states in real-time
-        setSelectedCandidateForModal((prev) => {
-          if (!prev) return null;
-          const matchingSol = data.find(
-            (s) =>
-              s.candidatoId === prev.id ||
-              (s.candidatoNombre && prev.nombre && s.candidatoNombre.trim().toLowerCase() === prev.nombre.trim().toLowerCase()) ||
-              (s.candidatoTelefono && prev.telefono && s.candidatoTelefono.replace(/\s+/g, '') === prev.telefono.replace(/\s+/g, ''))
-          );
-          if (matchingSol) {
-            const { targetCand } = syncCandidateWithSolicitudDoc(matchingSol, [prev]);
-            return targetCand || prev;
-          }
-          return prev;
-        });
-
-        setSelectedSolicitudDocForDetail((prev) => {
-          if (!prev) return null;
-          const fresh = data.find((s) => s.id === prev.id || s.token === prev.token);
-          return fresh || prev;
-        });
-      }
-    });
-
-    const unsubscribeEnlacesHook = subscribeEnlacesRegistro(conDatos<EnlaceRegistro[]>('enlaces_registro', (data) => {
-      setEnlacesRegistro(data);
-    }), currentUser ?? undefined);
-
     const unsubscribeEspecialidadesHook = subscribeEspecialidades(conDatos<Especialidad[]>('especialidades', (data) => {
       setEspecialidades(data);
     }));
@@ -1219,10 +1328,6 @@ export default function App() {
 
     return () => {
       window.removeEventListener('hashchange', checkUrlForTokens);
-      unsubscribeInv();
-      unsubscribeSlot();
-      unsubscribeDoc();
-      unsubscribeEnlacesHook();
       unsubscribeEspecialidadesHook();
       unsubscribeModulosHook();
     };
@@ -1249,6 +1354,15 @@ export default function App() {
   }, []);
 
   // Authenticated subscriptions (attached strictly when a user is authenticated)
+  // Limpieza única de claves heredadas con datos personales en navegadores antiguos.
+  useEffect(() => {
+    try {
+      CLAVES_LOCALSTORAGE_PERSONALES_LEGACY.forEach((clave) => localStorage.removeItem(clave));
+    } catch {
+      // Navegador con almacenamiento bloqueado: nada que limpiar.
+    }
+  }, []);
+
   // UX-2: `intentoLecturas` vuelve a ejecutar este efecto al pulsar «Reintentar»,
   // de modo que la lectura se rehace de verdad (nuevas suscripciones, sin recargar).
   useEffect(() => {
@@ -1292,8 +1406,8 @@ export default function App() {
     const unsubscribeInm = subscribeInmuebles(conDatos<Inmueble[]>('inmuebles', (data) => {
       procesarSnapshotInmuebles(data, {
         setInmuebles,
-        escribirCacheLectura: (items) => {
-          try { localStorage.setItem('rentselect_inmuebles', JSON.stringify(items)); } catch (e) {}
+        escribirCacheLectura: () => {
+          // Sin caché persistente de inmuebles en localStorage (Fase 3 privacidad).
         },
       });
     }), dataScope);
@@ -1301,8 +1415,7 @@ export default function App() {
     const unsubscribeCand = subscribeCandidatos(conDatos<Candidato[]>('candidatos', (data) => {
       if (data && data.length > 0) {
         setCandidatos(data);
-        try { localStorage.setItem('rentselect_candidatos', JSON.stringify(data)); } catch (e) {}
-      } else {
+      } else if (currentUser.tipoPerfil === 'ADMINISTRADOR') {
         setCandidatos((current) => {
           if (current.length > 0) {
             current.forEach((c) => saveCandidatoFirestore(c));
@@ -1310,27 +1423,87 @@ export default function App() {
           }
           return [];
         });
+      } else {
+        setCandidatos([]);
       }
-    }));
+    }), dataScope);
 
     const unsubscribeProp = subscribePropietarios(conDatos<Propietario[]>('propietarios', (data) => {
       if (data && data.length > 0) {
         setPropietarios(data);
-        try { localStorage.setItem('rentselect_propietarios', JSON.stringify(data)); } catch (e) {}
       }
     }), dataScope);
 
     const unsubscribeSol = subscribeSolicitudes((data) => {
       if (data && data.length > 0) {
         setSolicitudes(data);
-        try { localStorage.setItem('rentselect_solicitudes', JSON.stringify(data)); } catch (e) {}
+      } else {
+        setSolicitudes([]);
       }
-    });
+    }, dataScope);
+
+    const unsubscribeInv = subscribeInvitaciones(conDatos<InvitacionVisita[]>('invitaciones', (data) => {
+      if (data && data.length > 0) {
+        setInvitaciones(data);
+      } else {
+        setInvitaciones([]);
+      }
+    }), dataScope);
+
+    const unsubscribeSlot = subscribeVisitSlots(conDatos<VisitSlot[]>('slots_visita', (data) => {
+      if (data && data.length > 0) {
+        setSlots(data);
+      } else {
+        setSlots([]);
+      }
+    }), dataScope);
+
+    const unsubscribeDoc = subscribeSolicitudesDoc((data) => {
+      if (data && data.length > 0) {
+        setSolicitudesDoc(data);
+      } else {
+        setSolicitudesDoc([]);
+      }
+      if (data && data.length > 0) {
+        setCandidatos((currentCandidates) => {
+          let updatedList = [...currentCandidates];
+          data.forEach((solDoc) => {
+            const { updatedCandidates } = syncCandidateWithSolicitudDoc(solDoc, updatedList);
+            updatedList = updatedCandidates;
+          });
+          return updatedList;
+        });
+
+        setSelectedCandidateForModal((prev) => {
+          if (!prev) return null;
+          const matchingSol = data.find(
+            (s) =>
+              s.candidatoId === prev.id ||
+              (s.candidatoNombre && prev.nombre && s.candidatoNombre.trim().toLowerCase() === prev.nombre.trim().toLowerCase()) ||
+              (s.candidatoTelefono && prev.telefono && s.candidatoTelefono.replace(/\s+/g, '') === prev.telefono.replace(/\s+/g, ''))
+          );
+          if (matchingSol) {
+            const { targetCand } = syncCandidateWithSolicitudDoc(matchingSol, [prev]);
+            return targetCand || prev;
+          }
+          return prev;
+        });
+
+        setSelectedSolicitudDocForDetail((prev) => {
+          if (!prev) return null;
+          const fresh = data.find((s) => s.id === prev.id || s.token === prev.token);
+          return fresh || prev;
+        });
+      }
+    }, dataScope);
+
+    const unsubscribeEnlacesHook = subscribeEnlacesRegistro(conDatos<EnlaceRegistro[]>('enlaces_registro', (data) => {
+      setEnlacesRegistro(data);
+    }), currentUser);
 
     const unsubscribeContratos = subscribeContratos(conDatos<ContratoFormalizacion[]>('contratos', (data) => {
       if (data && data.length > 0) {
         setContratos(data);
-        try { localStorage.setItem('rentselect_contratos', JSON.stringify(data)); } catch (e) {}
       }
     }), dataScope);
 
@@ -1372,7 +1545,7 @@ export default function App() {
 
     const unsubscribeProfesionalesHook = subscribeProfesionales(conDatos<Profesional[]>('profesionales', (data) => {
       setProfesionales(data);
-    }));
+    }), dataScope);
 
     let unsubscribeMorosidadExp: (() => void) | undefined;
     let unsubscribeMorosidadCmp: (() => void) | undefined;
@@ -1428,20 +1601,27 @@ export default function App() {
     const unsubscribeSolicitudesSeguro = subscribeSolicitudesSeguro(conDatos<SolicitudSeguroImpago[]>('solicitudes_seguro', (data) => {
       if (data && data.length > 0) {
         setSolicitudesSeguro(data);
-        try { localStorage.setItem('rentselect_solicitudes_seguro', JSON.stringify(data)); } catch (e) {}
+      } else if (currentUser.tipoPerfil !== 'ADMINISTRADOR') {
+        setSolicitudesSeguro([]);
       }
     }), dataScope);
+
+    const unsubscribePolizas = subscribePolizasSeguras((data) => {
+      setPolizasSeguros(Array.isArray(data) ? data : []);
+    }, dataScope);
 
     let unsubscribeAseguradoras: (() => void) | undefined;
     let unsubscribeGmail: (() => void) | undefined;
     let unsubscribeUsuariosHook: (() => void) | undefined;
     let unsubscribeAuditHook: (() => void) | undefined;
 
-    if (currentUser.tipoPerfil === 'ADMINISTRADOR') {
+    if (currentUser.tipoPerfil === 'ADMINISTRADOR' || currentUser.tipoPerfil === 'PROPIETARIO') {
       unsubscribeAseguradoras = subscribeAseguradoras(conDatos<ConfiguracionAseguradora[]>('aseguradoras', (data) => {
         setAseguradoras(data || []);
       }));
+    }
 
+    if (currentUser.tipoPerfil === 'ADMINISTRADOR') {
       unsubscribeGmail = subscribeGmailConfig(conDatos<GmailIntegracionConfig>('gmail_config', (data) => {
         if (data) setGmailConfig(data);
       }));
@@ -1474,6 +1654,10 @@ export default function App() {
       unsubscribeCand();
       unsubscribeProp();
       unsubscribeSol();
+      unsubscribeInv();
+      unsubscribeSlot();
+      unsubscribeDoc();
+      unsubscribeEnlacesHook();
       unsubscribeContratos();
       unsubscribeGastos();
       unsubscribeRecurrentes();
@@ -1493,6 +1677,7 @@ export default function App() {
       unsubscribeTesoreriaMovSesion();
       configurarAuditWriter(null);
       unsubscribeSolicitudesSeguro();
+      unsubscribePolizas();
       if (unsubscribeAseguradoras) unsubscribeAseguradoras();
       if (unsubscribeGmail) unsubscribeGmail();
       if (unsubscribeUsuariosHook) unsubscribeUsuariosHook();
@@ -1510,6 +1695,88 @@ export default function App() {
   // Ref para evitar reescrituras innecesarias al materializar el calendario de cobros.
   // Clave: contrato.id -> firma (día actual + nº periodos + nº retrasados + último periodo).
   const cobrosEnsureRef = React.useRef<Map<string, string>>(new Map());
+  const reconcilAnualRef = React.useRef<Set<string>>(new Set());
+  const recuperacionRsRef = React.useRef<Set<string>>(new Set());
+
+  // Reconciliación automática e idempotente para contratos ya persistidos que tengan un
+  // ingreso anualizado de RentaSync («Alquiler año completo») junto con cuotas mensuales
+  // autogeneradas en la misma vivienda y año.
+  useEffect(() => {
+    if (!currentUser || scopedContratos.length === 0) return;
+    const firmaGlobal = scopedContratos
+      .map((c) => {
+        const cobros = c.registroCobros ?? [];
+        const importados = cobros.filter((cb) => (cb.observaciones || '').includes('Importado desde RentaSync')).length;
+        const anulados = cobros.filter((cb) => cb.estado === 'ANULADO').length;
+        return `${c.id}:${cobros.length}:${importados}:${anulados}`;
+      })
+      .sort()
+      .join('|');
+    if (reconcilAnualRef.current.has(firmaGlobal)) return;
+    reconcilAnualRef.current.add(firmaGlobal);
+
+    const { contratosModificados } = reconciliarCobrosAnualizadosImportados(scopedContratos);
+    if (contratosModificados.length === 0) return;
+
+    const modificadosPorId = new Map(contratosModificados.map((c) => [c.id, c]));
+    contratosModificados.forEach((ctrMod) => {
+      saveContratoFirestore(ctrMod);
+    });
+    setContratos((prev) => prev.map((c) => modificadosPorId.get(c.id) ?? c));
+  }, [currentUser, scopedContratos]);
+
+  // Recuperación segura (1 vez por contrato afectado) si algún contrato `ctr_rs_*` perdió
+  // su apunte anual importado de RentaSync antes del parche de `cobrosEngine` (p. ej. CL ESPAÑOLA VICAR).
+  useEffect(() => {
+    if (!currentUser || scopedContratos.length === 0 || scopedInmuebles.length === 0) return;
+    const hayOtrosImportadosRs = scopedContratos.some(
+      (c) =>
+        c.id.startsWith('ctr_rs_') &&
+        (c.registroCobros ?? []).some((cb) => (cb.observaciones || '').includes('Importado desde RentaSync'))
+    );
+    if (!hayOtrosImportadosRs) return;
+
+    const candidatosAReparar = scopedContratos.filter(
+      (c) =>
+        c.id.startsWith('ctr_rs_') &&
+        !(c.registroCobros ?? []).some((cb) => (cb.observaciones || '').includes('Importado desde RentaSync'))
+    );
+    if (candidatosAReparar.length === 0) return;
+
+    const firmaRecup = `${currentUser.id}::${candidatosAReparar.map((c) => c.id).sort().join('|')}`;
+    if (recuperacionRsRef.current.has(firmaRecup)) return;
+    recuperacionRsRef.current.add(firmaRecup);
+
+    let cancelado = false;
+    (async () => {
+      try {
+        const resp = await fetch('/assets/aistudio/gastos_e_ingresos_Todos_Inmuebles_Todas_Anualidades_2026-12-14_57493df0.json');
+        if (!resp.ok || cancelado) return;
+        const textoMov = await resp.text();
+        if (cancelado) return;
+        const { contratosModificados } = repararContratosRentasyncSinApunteAnual({
+          contratos: scopedContratos,
+          inmuebles: scopedInmuebles,
+          textoJsonMovimientos: textoMov,
+          fechaHoyISO: new Date().toISOString().slice(0, 10),
+        });
+        if (cancelado || contratosModificados.length === 0) return;
+        const modificadosPorId = new Map(contratosModificados.map((c) => [c.id, c]));
+        for (const ctrMod of contratosModificados) {
+          await saveContratoFirestore(ctrMod);
+        }
+        if (!cancelado) {
+          setContratos((prev) => prev.map((c) => modificadosPorId.get(c.id) ?? c));
+        }
+      } catch {
+        // Silencioso: nunca bloquea la carga si no existe el asset o no aplica.
+      }
+    })();
+
+    return () => {
+      cancelado = true;
+    };
+  }, [currentUser, scopedContratos, scopedInmuebles]);
 
   // Fases 1.1 y 1.3 — Materializa el calendario de cobros y sincroniza estados por fecha.
   // Para cada contrato visible: se generan los periodos que falten y se pasa a RETRASADO
@@ -1769,10 +2036,18 @@ export default function App() {
   // duplicados por id y contador seguro ante valor inexistente/null
   // (ver src/lib/invitacionesCandidatos.ts). Defensas de estado local:
   // no son idempotencia transaccional.
+  // Helper para estampar `propietarioId` coherente con el inmueble (exigido por las reglas de Firestore).
+  const resolverPropietarioIdDeInmueble = (inmuebleId?: string, actual?: string): string | undefined => {
+    const inm = inmuebleId ? inmuebles.find((i) => i.id === inmuebleId) : undefined;
+    return inm?.propietarioId || inm?.propietarioPrincipalId || actual || currentUser?.propietarioId || undefined;
+  };
+
   const handleAddCandidato = (newCand: Candidato) => {
-    const plan = planificarAltaCandidato(candidatos, inmuebles, newCand);
+    const propietarioId = resolverPropietarioIdDeInmueble(newCand.inmuebleId, newCand.propietarioId);
+    const candConAmbito: Candidato = propietarioId ? { ...newCand, propietarioId } : newCand;
+    const plan = planificarAltaCandidato(candidatos, inmuebles, candConAmbito);
     setCandidatos(plan.candidatos);
-    const tareas: Array<() => unknown> = [() => saveCandidatoFirestore(newCand)];
+    const tareas: Array<() => unknown> = [() => saveCandidatoFirestore(candConAmbito)];
     if (plan.inmuebleAPersistir) {
       const inmuebleActualizado = plan.inmuebleAPersistir;
       setInmuebles(plan.inmuebles);
@@ -1832,6 +2107,7 @@ export default function App() {
             candidateTelefono: cand.telefono,
             candidateEmail: cand.email,
             inmuebleId: cand.inmuebleId,
+            propietarioId: resolverPropietarioIdDeInmueble(cand.inmuebleId, cand.propietarioId),
             inmuebleNombre: cand.inmuebleNombre || 'Inmueble',
             inmueblePrecio: sol?.inmueblePrecio || 900,
             inmuebleCiudad: sol?.inmuebleCiudad || 'Ciudad',
@@ -1855,9 +2131,11 @@ export default function App() {
   // `nuevo`; otros estados se respetan). Persistencia best-effort: si falla,
   // el estado local ya coherente no se revierte (no es transaccional).
   const handleSaveInvitacion = (inv: InvitacionVisita) => {
-    const plan = planificarGuardadoInvitacion(invitaciones, candidatos, inv);
+    const propietarioId = resolverPropietarioIdDeInmueble(inv.inmuebleId, inv.propietarioId);
+    const invConAmbito: InvitacionVisita = propietarioId ? { ...inv, propietarioId } : inv;
+    const plan = planificarGuardadoInvitacion(invitaciones, candidatos, invConAmbito);
     setInvitaciones(plan.invitaciones);
-    const tareas: Array<() => unknown> = [() => saveInvitacionFirestore(inv)];
+    const tareas: Array<() => unknown> = [() => saveInvitacionFirestore(invConAmbito)];
     if (plan.candidatoAPersistir) {
       const candidatoActualizado = plan.candidatoAPersistir;
       setCandidatos(plan.candidatos);
@@ -1882,16 +2160,18 @@ export default function App() {
 
   // Save / Update visit slot handler
   const handleSaveVisitSlot = (slot: VisitSlot) => {
+    const propietarioId = resolverPropietarioIdDeInmueble(slot.inmuebleId, slot.propietarioId);
+    const slotConAmbito: VisitSlot = propietarioId ? { ...slot, propietarioId } : slot;
     setSlots((prev) => {
-      const idx = prev.findIndex((s) => s.id === slot.id);
+      const idx = prev.findIndex((s) => s.id === slotConAmbito.id);
       if (idx >= 0) {
         const next = [...prev];
-        next[idx] = slot;
+        next[idx] = slotConAmbito;
         return next;
       }
-      return [...prev, slot];
+      return [...prev, slotConAmbito];
     });
-    saveVisitSlotFirestore(slot);
+    saveVisitSlotFirestore(slotConAmbito);
   };
 
   // Update candidate analyzed documents handler
@@ -2022,6 +2302,35 @@ export default function App() {
     }
   };
 
+  // Purga coordinada RGPD de un candidato no seleccionado y sus registros asociados.
+  const handlePurgarCandidatoRGPD = async (candidateId: string, relaciones: RelacionesCandidato) => {
+    for (const solId of relaciones.solicitudesIds) {
+      await deleteSolicitudFirestore(solId);
+    }
+    if (relaciones.solicitudesIds.length > 0) {
+      const ids = new Set(relaciones.solicitudesIds);
+      setSolicitudes((prev) => prev.filter((s) => !ids.has(s.id)));
+    }
+
+    for (const docId of relaciones.solicitudesDocIds) {
+      await deleteSolicitudDocFirestore(docId);
+    }
+    if (relaciones.solicitudesDocIds.length > 0) {
+      const ids = new Set(relaciones.solicitudesDocIds);
+      setSolicitudesDoc((prev) => prev.filter((s) => !ids.has(s.id)));
+    }
+
+    for (const segId of relaciones.solicitudesSeguroIds) {
+      await deleteSolicitudSeguroFirestore(segId);
+    }
+    if (relaciones.solicitudesSeguroIds.length > 0) {
+      const ids = new Set(relaciones.solicitudesSeguroIds);
+      setSolicitudesSeguro((prev) => prev.filter((s) => !ids.has(s.id)));
+    }
+
+    handleDeleteCandidato(candidateId);
+  };
+
   /**
    * Baja patrimonial del inmueble (sustituye al borrado físico).
    *
@@ -2053,11 +2362,7 @@ export default function App() {
     }
 
     // Persistencia confirmada: ahora sí cambia la vista (y sólo con el parche guardado).
-    setInmuebles((prev) => {
-      const next = aplicarBajaAlEstado(prev, previo.id, resultado);
-      try { localStorage.setItem('rentselect_inmuebles', JSON.stringify(next)); } catch (e) {}
-      return next;
-    });
+    setInmuebles((prev) => aplicarBajaAlEstado(prev, previo.id, resultado));
 
     void registrarAuditoriaFirestore({
       usuarioId: currentUser?.id || 'system',
@@ -2095,11 +2400,7 @@ export default function App() {
 
   // Add inmueble handler
   const handleAddInmueble = (newInmueble: Inmueble, titulares?: TitularesAltaInmueble) => {
-    setInmuebles((prev) => {
-      const next = [newInmueble, ...prev];
-      try { localStorage.setItem('rentselect_inmuebles', JSON.stringify(next)); } catch (e) {}
-      return next;
-    });
+    setInmuebles((prev) => [newInmueble, ...prev]);
     // UX-2 §6: el resultado de la persistencia no se descarta: si no se guardó,
     // se avisa (el estado optimista se conserva; la reversión es UX-3).
     void saveInmuebleFirestore(newInmueble).then(async (ok) => {
@@ -2128,11 +2429,7 @@ export default function App() {
     // D2 (§2): los cambios sensibles de titularidad son auditables — el
     // registro se escribe SOLO si la escritura tuvo éxito (save→boolean).
     const previoTitularidad = inmuebles.find((i) => i.id === updatedInmueble.id);
-    setInmuebles((prev) => {
-      const next = prev.map((i) => (i.id === updatedInmueble.id ? updatedInmueble : i));
-      try { localStorage.setItem('rentselect_inmuebles', JSON.stringify(next)); } catch (e) {}
-      return next;
-    });
+    setInmuebles((prev) => prev.map((i) => (i.id === updatedInmueble.id ? updatedInmueble : i)));
     void saveInmuebleFirestore(updatedInmueble).then((ok) => {
       if (!ok) reportarResultadoGuardado('inmuebles', false);
       if (!ok || !previoTitularidad) return;
@@ -2367,7 +2664,7 @@ export default function App() {
     try {
       const response = await fetch('/api/analizar-cuestionario', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await cabecerasIA(),
         body: JSON.stringify({
           candidatoNombre,
           respuestas: respuestasToAnalyze,
@@ -2517,7 +2814,7 @@ export default function App() {
       const respuestasToAnalyze = sol.cuestionarioData?.respuestas || [];
       const response = await fetch('/api/analizar-cuestionario', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await cabecerasIA(),
         body: JSON.stringify({
           candidatoNombre: sol.candidatoNombre,
           respuestas: respuestasToAnalyze,
@@ -2663,14 +2960,16 @@ export default function App() {
 
   // Handlers for Solicitudes de Documentación (Fase 2)
   const handleSaveSolicitudDoc = async (solDoc: SolicitudDocumentacion) => {
+    const propietarioId = resolverPropietarioIdDeInmueble(solDoc.inmuebleId, solDoc.propietarioId);
+    const solConAmbito: SolicitudDocumentacion = propietarioId ? { ...solDoc, propietarioId } : solDoc;
     setSolicitudesDoc((prev) => {
-      const exists = prev.some((s) => s.id === solDoc.id);
+      const exists = prev.some((s) => s.id === solConAmbito.id);
       if (exists) {
-        return prev.map((s) => (s.id === solDoc.id ? solDoc : s));
+        return prev.map((s) => (s.id === solConAmbito.id ? solConAmbito : s));
       }
-      return [solDoc, ...prev];
+      return [solConAmbito, ...prev];
     });
-    await saveSolicitudDocFirestore(solDoc);
+    await saveSolicitudDocFirestore(solConAmbito);
 
     // Synchronize uploaded documents immediately to candidate profile
     setCandidatos((currentCandidatos) => {
@@ -3136,13 +3435,9 @@ export default function App() {
     await savePropietarioFirestore(propietario); // mutación + audit_logs en un solo commit
     setPropietarios((prev) => {
       const exists = prev.some((p) => p.id === propietario.id);
-      const updated = exists
+      return exists
         ? prev.map((p) => (p.id === propietario.id ? propietario : p))
         : [propietario, ...prev];
-      try {
-        localStorage.setItem('rentselect_propietarios', JSON.stringify(updated));
-      } catch (e) {}
-      return updated;
     });
   };
 
@@ -3603,6 +3898,42 @@ export default function App() {
     await logoutUser();
     setCurrentUser(null);
     setShowAuthModal(false);
+    setPropietarios([]);
+    setCandidatos([]);
+    setInmuebles([]);
+    setSolicitudes([]);
+    setInvitaciones([]);
+    setSlots([]);
+    setSolicitudesDoc([]);
+    setContratos([]);
+    setSolicitudesSeguro([]);
+    try {
+      CLAVES_LOCALSTORAGE_PERSONALES_LEGACY.forEach((clave) => localStorage.removeItem(clave));
+    } catch {
+      // Sin acceso a localStorage.
+    }
+  };
+
+  const perfilPrivacidadUsuario = (usuario: UsuarioApp): PerfilPrivacidad => {
+    if (usuario.tipoPerfil === 'INQUILINO') return 'INQUILINO';
+    if (usuario.tipoPerfil === 'PROPIETARIO') return 'PROPIETARIO';
+    if (usuario.tipoPerfil === 'PROFESIONAL') return 'PROFESIONAL';
+    return 'GENERAL';
+  };
+
+  const handleAceptarPrivacidad = async () => {
+    if (!currentUser) return;
+    setGuardandoPrivacidad(true);
+    setErrorPrivacidad('');
+    try {
+      const registro = await guardarAceptacionPrivacidadUsuario(currentUser.id);
+      setCurrentUser((prev) => (prev ? aplicarAceptacionPrivacidadUsuario(prev, registro) : prev));
+    } catch (err) {
+      console.error('Error al guardar aceptación de privacidad:', err);
+      setErrorPrivacidad('No se pudo guardar tu aceptación. Inténtalo de nuevo en unos segundos.');
+    } finally {
+      setGuardandoPrivacidad(false);
+    }
   };
 
   // R3: resolución anónima de la ficha pública para /visita, /solicitud y
@@ -3659,7 +3990,19 @@ export default function App() {
 
   // BLOQUE E: el perfil INQUILINO solo ve su portal (nunca el ERP)
   if (currentUser?.tipoPerfil === 'INQUILINO') {
-    return <InquilinoPortalShell usuario={currentUser} onLogout={handleLogout} />;
+    return (
+      <>
+        <InquilinoPortalShell usuario={currentUser} onLogout={handleLogout} />
+        <PoliticaPrivacidadModal
+          isOpen={!tienePrivacidadAceptada(currentUser)}
+          perfil="INQUILINO"
+          modoObligatorio
+          onAceptar={handleAceptarPrivacidad}
+          guardando={guardandoPrivacidad}
+          error={errorPrivacidad}
+        />
+      </>
+    );
   }
 
   // BLOQUE E: registro público de inquilino por invitación (?registroInq=)
@@ -3940,6 +4283,7 @@ export default function App() {
         currentUser={currentUser}
         onOpenAuthModal={() => setShowAuthModal(true)}
         onLogout={handleLogout}
+        usarHubsPropietario={currentUser.tipoPerfil === 'PROPIETARIO'}
       />
 
       {/* Main App Workspace */}
@@ -3967,6 +4311,10 @@ export default function App() {
           onOpenAddCandidateModal={() => setShowNuevoCandidatoModal(true)}
           currentUser={currentUser}
           onOpenAuthModal={() => setShowAuthModal(true)}
+          notificaciones={notificacionesApp}
+          onConfirmarCobroBanco={handleConfirmarCobroBanco}
+          usarHubsPropietario={currentUser.tipoPerfil === 'PROPIETARIO'}
+          onOpenBuscador={currentUser.tipoPerfil === 'PROPIETARIO' ? () => abrirBuscadorAcciones(false) : undefined}
         />
 
         {/* Desktop Header */}
@@ -3987,6 +4335,9 @@ export default function App() {
           contextoIA={contextoAsistente}
           proveedorIA={proveedorIA}
           accessibleSections={seccionesAccesibles}
+          notificaciones={notificacionesApp}
+          onConfirmarCobroBanco={handleConfirmarCobroBanco}
+          onOpenBuscador={currentUser.tipoPerfil === 'PROPIETARIO' ? () => abrirBuscadorAcciones(false) : undefined}
         />
 
         {/* BLOQUE 10 · UX-2: fallos de lectura/guardado antes invisibles (sólo consola).
@@ -4004,27 +4355,91 @@ export default function App() {
         <main
           ref={mainRef}
           tabIndex={-1}
-          className="flex-1 p-4 sm:p-6 lg:p-8 pb-20 md:pb-8 max-w-7xl w-full mx-auto outline-none"
+          className={`flex-1 p-4 sm:p-6 lg:p-8 ${currentUser.tipoPerfil === 'PROPIETARIO' ? 'pb-24' : 'pb-20'} md:pb-8 max-w-7xl w-full mx-auto outline-none`}
         >
+          {/* Barra compacta «← Volver a [Área]» cuando PROPIETARIO está dentro de una subpantalla */}
+          {currentUser.tipoPerfil === 'PROPIETARIO' && (() => {
+            const hubPadre = hubPadreDeSeccion(activeSection);
+            if (!hubPadre) return null;
+            return (
+              <div className="mb-4">
+                <button
+                  type="button"
+                  onClick={() => setActiveSection(hubPadre.id)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Volver a {hubPadre.titulo}</span>
+                </button>
+              </div>
+            );
+          })()}
+
           {/* UX-2: ninguna pantalla afirma «no hay datos» mientras su lectura esté
               pendiente o haya fallado (carga clara / error accionable + Reintentar). */}
           <PuertaEstadoDatos
             estado={estadoDePantalla(activeSection)}
             onReintentar={reintentarLecturas}
           >
-          {activeSection === 'dashboard' && (
-            <DashboardEjecutivoSection
+          {currentUser.tipoPerfil === 'PROPIETARIO' && esHubPropietario(activeSection) && (
+            <HubPropietarioView
+              hubId={activeSection}
+              onSelectSection={setActiveSection}
+              onOpenBuscador={() => abrirBuscadorAcciones(false)}
+              onOpenNuevoMovimiento={handleIrANuevoIngresoOGasto}
+              onOpenNuevoContratoAnterior={() => setShowModalContratoAnteriorGlobal(true)}
+              onOpenNuevoCandidato={() => setShowNuevoCandidatoModal(true)}
               inmuebles={inmueblesCarteraOperativa}
               contratos={scopedContratos}
               cobros={scopedCobros}
               gastos={scopedGastos}
+              titulares={titularesVisibles}
               candidatos={scopedCandidatos}
-              propietarios={scopedPropietarios}
-              currentUser={currentUser}
-              onSelectSection={setActiveSection}
+              preseleccionadosCount={preselectedCount}
+              solicitudesSeguro={solicitudesSeguro}
+              incidencias={scopedIncidencias}
+              polizas={polizasSeguros}
               cobrosPendientesCount={cobrosPendientesCount}
-              loadingMain={estadoDePantalla('dashboard').estado === 'CARGANDO'}
             />
+          )}
+
+          {activeSection === 'dashboard' && (
+            currentUser.tipoPerfil === 'PROPIETARIO' ? (
+              <OwnerPortfolioDashboard
+                inmuebles={inmueblesCarteraOperativa}
+                contratos={scopedContratos}
+                cobros={scopedCobros}
+                gastos={scopedGastos}
+                prestamos={scopedPrestamos}
+                titulares={titularesVisibles}
+                titularidades={titularidadesPortfolio}
+                onSelectSection={setActiveSection}
+                onOpenNuevoMovimiento={handleIrANuevoIngresoOGasto}
+                onConfirmarCobroBanco={handleConfirmarCobroBanco}
+                loadingMain={estadoDePantalla('dashboard').estado === 'CARGANDO'}
+                favoritosSlot={
+                  <FavoritosPropietarioBar
+                    favoritosIds={favoritosPropietarioIds}
+                    onOpenBuscador={abrirBuscadorAcciones}
+                    onEjecutarAccion={handleEjecutarAccionBuscador}
+                  />
+                }
+              />
+            ) : (
+              <DashboardEjecutivoSection
+                inmuebles={inmueblesCarteraOperativa}
+                contratos={scopedContratos}
+                cobros={scopedCobros}
+                gastos={scopedGastos}
+                candidatos={scopedCandidatos}
+                propietarios={scopedPropietarios}
+                currentUser={currentUser}
+                onSelectSection={setActiveSection}
+                onOpenNuevoMovimiento={handleIrANuevoIngresoOGasto}
+                cobrosPendientesCount={cobrosPendientesCount}
+                loadingMain={estadoDePantalla('dashboard').estado === 'CARGANDO'}
+              />
+            )
           )}
 
           {activeSection === 'inicio' && (
@@ -4052,12 +4467,20 @@ export default function App() {
                   resumenMorosidad={morosidadResumenPropietario}
                   gastos={scopedGastos}
                   incidencias={scopedIncidencias}
+                  candidatos={scopedCandidatos}
+                  invitaciones={invitaciones}
+                  solicitudesSeguro={solicitudesSeguro}
+                  polizas={polizasSeguros}
+                  onNavigateSection={(sec) => setActiveSection(sec)}
                   onOpenCrearProfesionalModal={(prof) => {
                     setSelectedProfForEdit(prof);
                     setShowCrearProfesionalModal(true);
                   }}
                   onSaveProfesional={handleSaveProfesional}
                   onSavePropietario={handleSavePropietario}
+                  onSaveGasto={handleSaveGasto}
+                  onSaveContrato={handleSaveContrato}
+                  onUpdateInmueble={handleUpdateInmueble}
                   onNavigateToInmueble={() => setActiveSection('inmuebles')}
                   // AUDITORÍA UX PROPIETARIO (2026-09-29 · FASE 11): alta de vivienda
                   // alcanzable desde el portal con la titularidad propia en contexto
@@ -4120,7 +4543,11 @@ export default function App() {
               candidatos={scopedCandidatos}
               inmuebles={scopedInmuebles}
               onOpenCrearModal={() => handleOpenCrearSeguroModal()}
-              onOpenConfigModal={() => setShowConfigAseguradorasModal(true)}
+              onOpenConfigModal={
+                currentUser?.tipoPerfil === 'ADMINISTRADOR'
+                  ? () => setShowConfigAseguradorasModal(true)
+                  : undefined
+              }
               onOpenDetalleModal={(sol) => setSelectedSolicitudSeguroForDetail(sol)}
               onDeleteSolicitud={handleDeleteSolicitudSeguro}
             />
@@ -4144,14 +4571,54 @@ export default function App() {
           )}
 
           {activeSection === 'cobros' && (
-            <CobrosSection
-              contratos={scopedContratos}
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-2xl px-4 py-3">
+                <div className="text-xs text-slate-600">
+                  ¿Un inquilino te ha enviado una captura o justificante de ingreso? Compruébalo y regístralo automáticamente como <strong>pendiente de corroborar con el banco</strong>.
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowVerificarJustificanteModal(true)}
+                  className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shrink-0 cursor-pointer"
+                >
+                  Comprobar justificante de pago
+                </button>
+              </div>
+              <IngresosYGastosSection
+                contratos={scopedContratos}
+                cobros={scopedCobros}
+                gastos={scopedGastos}
+                recurrentes={scopedRecurrentes}
+                prestamos={scopedPrestamos}
+                inmuebles={scopedInmuebles}
+                propietarios={scopedPropietarios}
+                currentUser={usuarioConAmbitoAlquiler}
+                vistaInicial="movimientos"
+                abrirNuevoAlEntrar={abrirNuevoMovimientoSeq}
+                onConsumedAbrirNuevo={() => setAbrirNuevoMovimientoSeq(0)}
+                onSaveContrato={handleSaveContrato}
+                puedeEditarContrato={(c) => canWriteContrato(usuarioConAmbitoAlquiler, c)}
+                onSaveGasto={handleSaveGasto}
+                onDeleteGasto={handleDeleteGasto}
+                onSaveRecurrente={handleSaveRecurrente}
+                onDeleteRecurrente={handleDeleteRecurrente}
+                onSavePrestamo={handleSavePrestamo}
+                onDeletePrestamo={handleDeletePrestamo}
+                onUpdateInmueble={handleUpdateInmueble}
+                onNavigateToInmueble={() => setActiveSection('inmuebles')}
+              />
+            </div>
+          )}
+
+          {showVerificarJustificanteModal && (
+            <VerificarJustificanteModal
+              abierto={showVerificarJustificanteModal}
+              onCerrar={() => setShowVerificarJustificanteModal(false)}
               inmuebles={scopedInmuebles}
-              propietarios={scopedPropietarios}
-              currentUser={usuarioConAmbitoAlquiler}
-              onSaveContrato={handleSaveContrato}
-              puedeEditarContrato={(c) => canWriteContrato(usuarioConAmbitoAlquiler, c)}
-              onNavigateToInmueble={() => setActiveSection('inmuebles')}
+              contratos={scopedContratos}
+              currentUser={currentUser}
+              onGuardarContrato={handleSaveContrato}
+              onExito={(msg) => avisarOperacion({ tipo: 'exito', mensaje: msg })}
             />
           )}
 
@@ -4217,25 +4684,35 @@ export default function App() {
                 }}
                 onSaveProfesional={handleSaveProfesional}
                 onSavePropietario={handleSavePropietario}
+                onSaveGasto={handleSaveGasto}
+                onSaveContrato={handleSaveContrato}
+                onUpdateInmueble={handleUpdateInmueble}
                 onNavigateToInmueble={() => setActiveSection('inmuebles')}
               />
             ) : null
           )}
 
           {activeSection === 'gastos' && (
-            <GastosSection
-              gastos={scopedGastos}
+            <IngresosYGastosSection
+              contratos={scopedContratos}
               cobros={scopedCobros}
+              gastos={scopedGastos}
               recurrentes={scopedRecurrentes}
               prestamos={scopedPrestamos}
               inmuebles={scopedInmuebles}
-              currentUser={currentUser}
+              propietarios={scopedPropietarios}
+              currentUser={usuarioConAmbitoAlquiler}
+              vistaInicial="movimientos"
+              onSaveContrato={handleSaveContrato}
+              puedeEditarContrato={(c) => canWriteContrato(usuarioConAmbitoAlquiler, c)}
               onSaveGasto={handleSaveGasto}
               onDeleteGasto={handleDeleteGasto}
               onSaveRecurrente={handleSaveRecurrente}
               onDeleteRecurrente={handleDeleteRecurrente}
               onSavePrestamo={handleSavePrestamo}
               onDeletePrestamo={handleDeletePrestamo}
+              onUpdateInmueble={handleUpdateInmueble}
+              onNavigateToInmueble={() => setActiveSection('inmuebles')}
             />
           )}
 
@@ -4254,6 +4731,7 @@ export default function App() {
               gastos={scopedGastos}
               currentUser={currentUser}
               onNavigateToInmueble={() => setActiveSection('inmuebles')}
+              onSaveContrato={handleSaveContrato}
             />
           )}
 
@@ -4409,6 +4887,7 @@ export default function App() {
               profesionales={scopedProfesionales}
               currentUser={currentUser}
               onOpenFormalizarModal={handleOpenFormalizarModal}
+              onSaveContrato={handleSaveContrato}
               onFinalizarContrato={handleFinalizarContrato}
               onRecomercializarInmueble={(inmuebleId, contratoAnteriorId) =>
                 handleRecomercializarInmueble(inmuebleId, contratoAnteriorId)
@@ -4420,10 +4899,16 @@ export default function App() {
             <CandidatosSection
               candidatos={scopedCandidatos}
               inmuebles={scopedInmuebles}
+              contratos={scopedContratos}
+              solicitudes={solicitudes}
+              solicitudesDoc={solicitudesDoc}
+              invitaciones={invitaciones}
+              solicitudesSeguro={solicitudesSeguro}
               onSelectCandidate={(cand) => setSelectedCandidateForModal(cand)}
               onUpdateStatus={handleUpdateStatus}
               onGenerarInforme={(cand) => handleOpenOrGenerateReport(cand)}
               onDeleteCandidate={handleDeleteCandidato}
+              onPurgarCandidato={handlePurgarCandidatoRGPD}
               onOpenAddCandidateModal={() => setShowNuevoCandidatoModal(true)}
             />
           )}
@@ -4439,17 +4924,41 @@ export default function App() {
           )}
 
           {activeSection === 'datos' && (
-            <DatosSection inmuebles={scopedInmuebles} usuario={currentUser} />
+            <DatosSection
+              inmuebles={scopedInmuebles}
+              propietarios={titularesVisibles}
+              contratos={scopedContratos}
+              gastos={scopedGastos}
+              usuario={currentUser}
+              esAdmin={currentUser?.tipoPerfil === 'ADMINISTRADOR'}
+              permitirMigracionRentasync={modulosConfig?.permitirMigracionRentasync !== false}
+              onIrATitulares={() =>
+                setActiveSection(currentUser?.tipoPerfil === 'PROPIETARIO' ? 'titulares' : 'propietarios')
+              }
+            />
           )}
 
           {activeSection === 'configuracion' && (
             <ConfiguracionSection
               userProfile={userProfile}
+              currentUser={currentUser}
               candidatos={scopedCandidatos}
               inmuebles={scopedInmuebles}
+              contratos={scopedContratos}
+              solicitudes={solicitudes}
+              solicitudesDoc={solicitudesDoc}
+              invitaciones={invitaciones}
+              solicitudesSeguro={solicitudesSeguro}
+              polizas={polizasSeguros}
               onUpdateProfile={(updated) => setUserProfile(updated)}
               onImportData={handleImportData}
               onOpenConfigAseguradoras={() => setShowConfigAseguradorasModal(true)}
+              onPurgarCandidato={handlePurgarCandidatoRGPD}
+              onSolicitudRGPDActualizada={(solicitud) =>
+                setCurrentUser((prev) =>
+                  prev ? { ...prev, solicitudBorradoRGPD: solicitud } : prev
+                )
+              }
             />
           )}
 
@@ -4492,8 +5001,8 @@ export default function App() {
                 onSaveEspecialidad={handleSaveEspecialidad}
                 onDeleteEspecialidad={handleDeleteEspecialidad}
                 onSaveModulosConfig={async (cfg) => {
-                  setModulosConfig(cfg);
                   await saveModulosConfigFirestore(cfg);
+                  setModulosConfig(cfg);
                 }}
                 onOpenCrearUsuarioModal={(prefill) => {
                   // ACCESO-PROPIETARIOS §1: conservar el propietario
@@ -4525,6 +5034,8 @@ export default function App() {
                 titularesDisponibles={titularesVisibles}
                 liquidaciones={scopedLiquidaciones}
                 resumenMorosidad={morosidadResumenPropietario}
+                gastos={scopedGastos}
+                incidencias={scopedIncidencias}
                 onOpenCrearProfesionalModal={(prof) => {
                   setSelectedProfForEdit(prof);
                   setShowCrearProfesionalModal(true);
@@ -4532,6 +5043,12 @@ export default function App() {
                 onSaveProfesional={handleSaveProfesional}
                 onSavePropietario={handleSavePropietario}
                 onNavigateToInmueble={() => setActiveSection('inmuebles')}
+                onCrearInmueble={() => {
+                  if (currentUser?.propietarioId) {
+                    setAltaInmuebleDesdePropietarioId(currentUser.propietarioId);
+                  }
+                  setActiveSection('inmuebles');
+                }}
               />
             )
           )}
@@ -4883,6 +5400,48 @@ export default function App() {
             setShowCrearEnlaceModal(false);
             setSelectedEnlaceForEdit(undefined);
           }}
+        />
+      )}
+
+      {/* Buscador instantáneo «¿Qué quieres hacer?» y favoritos configurables (PROPIETARIO) */}
+      {currentUser?.tipoPerfil === 'PROPIETARIO' && (
+        <BuscadorAccionesModal
+          abierto={showBuscadorAcciones}
+          modoPersonalizarInicial={buscadorModoPersonalizar}
+          onCerrar={() => setShowBuscadorAcciones(false)}
+          inmuebles={inmueblesCarteraOperativa}
+          contratos={scopedContratos}
+          favoritosIds={favoritosPropietarioIds}
+          recientesIds={recientesPropietarioIds}
+          onToggleFavorito={handleToggleFavoritoPropietario}
+          onEjecutarAccion={handleEjecutarAccionBuscador}
+          onIrASeccion={setActiveSection}
+        />
+      )}
+
+      {/* Alta rápida de contrato anterior accesible desde el buscador o hub Alquiler */}
+      {showModalContratoAnteriorGlobal && currentUser && (
+        <GestionContratoHistoricoModal
+          modo="HISTORICO"
+          abierto={showModalContratoAnteriorGlobal}
+          onCerrar={() => setShowModalContratoAnteriorGlobal(false)}
+          inmuebles={inmueblesCarteraOperativa}
+          currentUser={currentUser}
+          onGuardarContrato={async (nuevoContrato) => {
+            await handleSaveContrato(nuevoContrato);
+          }}
+        />
+      )}
+
+      {/* Aceptación obligatoria de política de privacidad (todos los perfiles autenticados) */}
+      {currentUser && !tienePrivacidadAceptada(currentUser) && (
+        <PoliticaPrivacidadModal
+          isOpen
+          perfil={perfilPrivacidadUsuario(currentUser)}
+          modoObligatorio
+          onAceptar={handleAceptarPrivacidad}
+          guardando={guardandoPrivacidad}
+          error={errorPrivacidad}
         />
       )}
     </div>

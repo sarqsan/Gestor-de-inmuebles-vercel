@@ -62,7 +62,7 @@ describe('E · Navegación canónica (Sidebar / MobileNav)', () => {
     expect(etiquetas.some((e) => e.includes('Suministros'))).toBe(true);
     expect(etiquetas.some((e) => e.includes('Portal Inquilinos'))).toBe(false);
     // Las entradas canónicas previas siguen presentes (sin regresión de navegación)
-    for (const l of ['Mis Viviendas', 'Mis Contratos', 'Mis Cobros', 'Mis Liquidaciones', 'Actas Entrada/Salida', 'Incidencias']) {
+    for (const l of ['Mis Viviendas', 'Mis Contratos', 'Ingresos y Gastos', 'Mis Liquidaciones', 'Actas Entrada/Salida', 'Incidencias']) {
       expect(etiquetas.some((e) => e.includes(l))).toBe(true);
     }
   });

@@ -168,6 +168,7 @@ export const FichaTecnicaInventarioPanel: React.FC<Props> = ({
   }
 
   const actor = currentUser?.nombre || currentUser?.email || 'Usuario';
+  const propId = inmueble.propietarioId || inmueble.propietarioPrincipalId;
 
   const handleSaveFicha = () => {
     if (!canEdit || !onUpdateInmueble) return;
@@ -197,6 +198,7 @@ export const FichaTecnicaInventarioPanel: React.FC<Props> = ({
     onUpdateInmueble(updated);
     void registrarHistorialInventarioFirestore({
       inmuebleId: inmueble.id,
+      ...(propId ? { propietarioId: propId } : {}),
       fecha: new Date().toISOString(),
       usuarioId: currentUser?.id,
       usuarioNombre: actor,
@@ -237,7 +239,7 @@ export const FichaTecnicaInventarioPanel: React.FC<Props> = ({
     if (!canEdit || !nombre.trim()) return;
 
     if (editItem) {
-      const updated = modificarElementoInventario(
+      const updatedBase = modificarElementoInventario(
         editItem,
         {
           nombre: nombre.trim(),
@@ -251,9 +253,14 @@ export const FichaTecnicaInventarioPanel: React.FC<Props> = ({
         actor,
         currentUser?.id
       );
+      const updated = {
+        ...updatedBase,
+        ...(editItem.propietarioId || propId ? { propietarioId: editItem.propietarioId || propId } : {}),
+      };
       await saveElementoInventarioFirestore(updated);
       await registrarHistorialInventarioFirestore({
         inmuebleId: inmueble.id,
+        ...(propId ? { propietarioId: propId } : {}),
         inventarioId: updated.id,
         fecha: new Date().toISOString(),
         usuarioId: currentUser?.id,
@@ -263,7 +270,7 @@ export const FichaTecnicaInventarioPanel: React.FC<Props> = ({
         cambios: `${nombre.trim()} (${CATEGORIA_LABELS[categoria]})`,
       });
     } else {
-      const nuevo = crearElementoInventario(
+      const nuevoBase = crearElementoInventario(
         inmueble.id,
         {
           nombre: nombre.trim(),
@@ -277,9 +284,14 @@ export const FichaTecnicaInventarioPanel: React.FC<Props> = ({
         actor,
         currentUser?.id
       );
+      const nuevo = {
+        ...nuevoBase,
+        ...(propId ? { propietarioId: propId } : {}),
+      };
       await saveElementoInventarioFirestore(nuevo);
       await registrarHistorialInventarioFirestore({
         inmuebleId: inmueble.id,
+        ...(propId ? { propietarioId: propId } : {}),
         inventarioId: nuevo.id,
         fecha: new Date().toISOString(),
         usuarioId: currentUser?.id,
@@ -294,10 +306,15 @@ export const FichaTecnicaInventarioPanel: React.FC<Props> = ({
 
   const handleBaja = async (item: ElementoInventario) => {
     if (!canEdit) return;
-    const updated = aplicarBajaLogica(item, actor, currentUser?.id);
+    const updatedBase = aplicarBajaLogica(item, actor, currentUser?.id);
+    const updated = {
+      ...updatedBase,
+      ...(item.propietarioId || propId ? { propietarioId: item.propietarioId || propId } : {}),
+    };
     await saveElementoInventarioFirestore(updated);
     await registrarHistorialInventarioFirestore({
       inmuebleId: inmueble.id,
+      ...(propId ? { propietarioId: propId } : {}),
       inventarioId: item.id,
       fecha: updated.fechaModificacion || new Date().toISOString(),
       usuarioId: currentUser?.id,
@@ -323,8 +340,9 @@ export const FichaTecnicaInventarioPanel: React.FC<Props> = ({
       fechaSubida: new Date().toISOString(),
       subidoPor: actor,
     };
-    const updated: ElementoInventario = {
+    const updated: ElementoInventario & { propietarioId?: string } = {
       ...item,
+      ...(item.propietarioId || propId ? { propietarioId: item.propietarioId || propId } : {}),
       documentos: [...(item.documentos || []), docItem],
       fechaModificacion: new Date().toISOString(),
       actualizadoPor: actor,
@@ -344,6 +362,7 @@ export const FichaTecnicaInventarioPanel: React.FC<Props> = ({
     await saveElementoInventarioFirestore(updated);
     await registrarHistorialInventarioFirestore({
       inmuebleId: inmueble.id,
+      ...(propId ? { propietarioId: propId } : {}),
       inventarioId: item.id,
       fecha: new Date().toISOString(),
       usuarioId: currentUser?.id,

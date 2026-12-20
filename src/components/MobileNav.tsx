@@ -164,35 +164,35 @@ export const MobileNav: React.FC<MobileNavProps> = ({
 
   return (
     <>
-    <header className="md:hidden sticky top-0 z-50 bg-slate-900 text-white border-b border-slate-800 shadow-md">
-      <div className="px-3.5 py-2.5 flex items-center justify-between gap-2" ref={dropdownRef}>
+    <header className="md:hidden sticky top-0 z-50 w-full max-w-full bg-slate-900 text-white border-b border-slate-800 shadow-md">
+      <div className="px-2.5 py-2 flex items-center justify-between gap-1.5 min-w-0" ref={dropdownRef}>
         {/* Brand & Section Dropdown Selector */}
-        <div className="relative flex-1">
+        <div className="relative flex-1 min-w-0">
           <button
             ref={triggerRef}
             type="button"
             aria-expanded={isOpen}
             aria-controls={panelId}
             onClick={() => setIsOpen(!isOpen)}
-            className="flex items-center gap-2.5 px-3 py-1.5 bg-slate-800/90 hover:bg-slate-800 border border-slate-700/80 rounded-xl transition-all text-left w-full max-w-xs"
+            className="flex items-center gap-2 px-2 py-1.5 bg-slate-800/90 hover:bg-slate-800 border border-slate-700/80 rounded-xl transition-all text-left w-full min-w-0"
           >
-            <div className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-xs">
-              <CurrentIcon className="w-4 h-4" />
+            <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-xs">
+              <CurrentIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </div>
 
             <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1 min-w-0">
                 <span className="font-bold text-xs text-white truncate">{currentSectionItem.etiqueta}</span>
                 {currentBadge !== undefined && (
-                  <span className="px-1.5 py-0.2 text-[10px] font-bold bg-blue-500 text-white rounded-full">
+                  <span className="px-1.5 py-0.2 text-[10px] font-bold bg-blue-500 text-white rounded-full shrink-0">
                     {currentBadge}
                   </span>
                 )}
               </div>
-              <p className="text-[10px] text-slate-400 leading-none truncate">RentSelect Menu</p>
+              <p className="hidden sm:block text-[10px] text-slate-400 leading-none truncate">RentSelect Menu</p>
             </div>
 
-            <ChevronDown className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${isOpen ? 'rotate-180 text-blue-400' : ''}`} />
+            <ChevronDown className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${isOpen ? 'rotate-180 text-blue-400' : ''}`} />
           </button>
 
           {/* Top Dropdown Menu Overlay */}
@@ -339,55 +339,57 @@ export const MobileNav: React.FC<MobileNavProps> = ({
           )}
         </div>
 
-        {/* Botón lupa: buscador «¿Qué quieres hacer?» */}
-        {onOpenBuscador && (
-          <button
-            type="button"
-            onClick={onOpenBuscador}
-            className="p-2 bg-slate-800 border border-slate-700 rounded-xl text-slate-300 hover:text-white cursor-pointer shrink-0"
-            title="¿Qué quieres hacer?"
-            aria-label="Buscar acción"
-          >
-            <Search className="w-4 h-4" />
-          </button>
-        )}
+        <div className="flex items-center gap-1 shrink-0">
+          {/* Botón lupa: buscador «¿Qué quieres hacer?» */}
+          {onOpenBuscador && (
+            <button
+              type="button"
+              onClick={onOpenBuscador}
+              className="p-1.5 bg-slate-800 border border-slate-700 rounded-xl text-slate-300 hover:text-white cursor-pointer shrink-0"
+              title="¿Qué quieres hacer?"
+              aria-label="Buscar acción"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+          )}
 
-        {/* §6 F4: asistente (móvil) */}
-        {currentUser && onAccionAsistente && (
-          <AsistentePanel usuario={currentUser} section={activeSection} contexto={contextoIA} accessibleSections={accessibleSections} proveedor={proveedorIA} onAccion={onAccionAsistente} onConsultar={onConsultarAsistente} tema="oscuro" />
-        )}
+          {/* §6 F4: asistente (móvil) */}
+          {currentUser && onAccionAsistente && (
+            <AsistentePanel usuario={currentUser} section={activeSection} contexto={contextoIA} accessibleSections={accessibleSections} proveedor={proveedorIA} onAccion={onAccionAsistente} onConsultar={onConsultarAsistente} tema="oscuro" />
+          )}
 
-        {/* Campanita de notificaciones (móvil) */}
-        <NotificacionesBell
-          items={notificaciones}
-          onSelectSection={onSelectSection}
-          onConfirmarCobroBanco={onConfirmarCobroBanco}
-          tema="oscuro"
-        />
+          {/* Campanita de notificaciones (móvil) */}
+          <NotificacionesBell
+            items={notificaciones}
+            onSelectSection={onSelectSection}
+            onConfirmarCobroBanco={onConfirmarCobroBanco}
+            tema="oscuro"
+          />
 
-        {/* User Profile on Mobile */}
-        {onOpenAuthModal && (
-          <button
-            onClick={onOpenAuthModal}
-            className="p-1.5 bg-slate-800 border border-slate-700 rounded-xl text-slate-300 hover:text-white flex items-center gap-1.5 cursor-pointer"
-            title="Mi Perfil"
-          >
-            <div className="w-5 h-5 rounded-md bg-blue-600/40 text-blue-300 flex items-center justify-center font-bold text-[10px]">
-              {currentUser?.nombre ? currentUser.nombre.charAt(0).toUpperCase() : 'U'}
-            </div>
-          </button>
-        )}
+          {/* User Profile on Mobile */}
+          {onOpenAuthModal && (
+            <button
+              onClick={onOpenAuthModal}
+              className="p-1 bg-slate-800 border border-slate-700 rounded-xl text-slate-300 hover:text-white flex items-center cursor-pointer shrink-0"
+              title="Mi Perfil"
+            >
+              <div className="w-5 h-5 rounded-md bg-blue-600/40 text-blue-300 flex items-center justify-center font-bold text-[10px]">
+                {currentUser?.nombre ? currentUser.nombre.charAt(0).toUpperCase() : 'U'}
+              </div>
+            </button>
+          )}
 
-        {/* Quick Add Button */}
-        {currentUser?.tipoPerfil !== 'PROFESIONAL' && onOpenAddCandidateModal && (
-          <button
-            onClick={onOpenAddCandidateModal}
-            className="p-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl shadow-xs transition-colors cursor-pointer shrink-0"
-            title="Añadir Candidato"
-          >
-            <Plus className="w-4 h-4" />
-          </button>
-        )}
+          {/* Quick Add Button */}
+          {currentUser?.tipoPerfil !== 'PROFESIONAL' && onOpenAddCandidateModal && (
+            <button
+              onClick={onOpenAddCandidateModal}
+              className="p-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl shadow-xs transition-colors cursor-pointer shrink-0"
+              title="Añadir Candidato"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+          )}
+        </div>
       </div>
     </header>
 
@@ -400,17 +402,30 @@ export const MobileNav: React.FC<MobileNavProps> = ({
         {HUBS_PROPIETARIO.map((hub) => {
           const Icon = hub.icono;
           const isActive = itemMenuActivoPropietario(activeSection) === hub.id;
+          const badgeAlerta =
+            hub.id === 'hub_economico'
+              ? cobrosPendientesCount
+              : hub.id === 'hub_operaciones'
+              ? incidenciasAbiertasCount
+              : 0;
           return (
             <button
               key={hub.id}
               type="button"
               onClick={() => onSelectSection(hub.id as HubPropietarioId)}
               aria-current={isActive ? 'page' : undefined}
-              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl text-[10px] font-semibold transition-colors cursor-pointer ${
+              className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl text-[10px] font-semibold transition-colors cursor-pointer ${
                 isActive ? 'text-blue-400 bg-slate-800/90' : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              <Icon className="w-4 h-4 shrink-0" />
+              <div className="relative">
+                <Icon className="w-4 h-4 shrink-0" />
+                {badgeAlerta > 0 && (
+                  <span className="absolute -top-1.5 -right-2 min-w-[15px] h-[15px] px-1 rounded-full bg-amber-500 text-slate-950 text-[9px] font-bold leading-[15px] text-center tabular-nums">
+                    {badgeAlerta > 9 ? '9+' : badgeAlerta}
+                  </span>
+                )}
+              </div>
               <span className="truncate max-w-full">{hub.tituloCorto}</span>
             </button>
           );

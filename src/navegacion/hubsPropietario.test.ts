@@ -12,6 +12,7 @@ import {
   itemMenuActivoPropietario,
   registrarRecientePropietario,
 } from './hubsPropietario';
+import { origenesDePantalla } from '../estadoDatos/canalIncidencias';
 
 function crearMockStorage(): Storage {
   const store = new Map<string, string>();
@@ -72,6 +73,15 @@ describe('hubsPropietario — estructura y navegación', () => {
     expect(itemMenuActivoPropietario('actas')).toBe('hub_operaciones');
     expect(itemMenuActivoPropietario('configuracion')).toBe('configuracion');
     expect(itemMenuActivoPropietario('ayuda')).toBe('ayuda');
+  });
+
+  it('declara dependencias de lectura para los 4 hubs y destino coherente para baja de inquilino', () => {
+    expect(origenesDePantalla('hub_viviendas')).toContain('inmuebles');
+    expect(origenesDePantalla('hub_economico')).toContain('gastos');
+    expect(origenesDePantalla('hub_alquiler')).toContain('contratos');
+    expect(origenesDePantalla('hub_operaciones')).toContain('incidencias');
+    const baja = ACCIONES_BUSCADOR_PROPIETARIO.find((a) => a.id === 'act_baja_inquilino');
+    expect(baja?.section).toBe('formalizacion');
   });
 });
 

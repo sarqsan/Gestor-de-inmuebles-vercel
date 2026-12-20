@@ -438,7 +438,7 @@ export const ACCIONES_BUSCADOR_PROPIETARIO: readonly AccionBuscadorDef[] = [
     rutaLabel: 'Alquiler e Inquilinos → Mis Contratos',
     icono: UserMinus,
     colorIcono: 'bg-amber-50 text-amber-700 border-amber-200',
-    section: 'cobros',
+    section: 'formalizacion',
     keywords: [
       'baja', 'cambio inquilino', 'marcha', 'se va', 'salir', 'rescindir',
       'finalizar contrato', 'reemplazo', 'sustituir', 'nuevo inquilino',

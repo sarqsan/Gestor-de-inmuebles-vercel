@@ -11,6 +11,10 @@ import type { ExperienceContext, ExperienceContextInput, ModuloERP } from './tip
 /** Sección del ERP → módulo funcional. Fuente única para ayuda, tutoriales e IA. */
 export const MODULO_POR_SECCION: Record<SectionType, ModuloERP> = {
   dashboard: 'inicio',
+  hub_viviendas: 'inmuebles',
+  hub_economico: 'finanzas',
+  hub_alquiler: 'contratos',
+  hub_operaciones: 'incidencias',
   inicio: 'inicio',
   // FASE A (2026-10-16): la bandeja de avisos es una pantalla transversal de
   // notificaciones; se mapea al módulo de inicio/control del ERP.

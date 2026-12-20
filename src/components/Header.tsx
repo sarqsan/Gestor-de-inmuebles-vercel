@@ -109,6 +109,28 @@ export const Header: React.FC<HeaderProps> = ({
         return { title: 'Configuración del Sistema', subtitle: 'Preferencias, aseguradoras y conexión Google Workspace' };
       case 'datos':
         return { title: 'Importar / Exportar datos', subtitle: 'Carga o descarga tus datos (JSON, CSV y Excel) con vista previa antes de confirmar' };
+      case 'cobros':
+        return { title: 'Ingresos y Gastos', subtitle: 'Cobros de alquiler, IBI, comunidad, suministros, subidas de renta y contratos anteriores' };
+      case 'gastos':
+        return { title: 'Gastos e Impuestos', subtitle: 'Registro y control de gastos deducibles y amortizaciones' };
+      case 'tesoreria':
+        return { title: 'Mis Liquidaciones', subtitle: 'Estado de cuenta mensual, movimientos y neto transferido' };
+      case 'conciliacion':
+        return { title: 'Conciliación Bancaria', subtitle: 'Cruce de extractos bancarios con cobros y gastos registrados' };
+      case 'facturacion':
+        return { title: 'Facturación y Archivo', subtitle: 'Facturas y justificantes ordenados por ejercicio fiscal' };
+      case 'fiscal':
+        return { title: 'Fiscalidad IRPF', subtitle: 'Guía paso a paso para el Modelo 100 con datos de inquilinos y casillas' };
+      case 'informes':
+        return { title: 'Informes y Exportación', subtitle: 'Resúmenes de patrimonio, rentabilidad y exportación para tu asesor' };
+      case 'polizas':
+        return { title: 'Pólizas y Seguros', subtitle: 'Seguros de hogar e impago, coberturas y fechas de renovación' };
+      case 'incidencias':
+        return { title: 'Incidencias y Averías', subtitle: 'Seguimiento de partes, reparaciones y comunicación con profesionales' };
+      case 'recomercializacion':
+        return { title: 'Recomercializar', subtitle: 'Gestión de salida de inquilino y nueva puesta en alquiler' };
+      case 'suministros':
+        return { title: 'Suministros', subtitle: 'Luz, agua y gas: códigos CUPS, lecturas y consumos' };
       case 'ayuda':
         return { title: 'Centro de Ayuda', subtitle: 'Explicaciones por pantalla y tutoriales guiados según tu perfil' };
       default:
@@ -132,7 +154,7 @@ export const Header: React.FC<HeaderProps> = ({
         <div className="flex items-center gap-2 text-xs font-medium text-slate-400 mb-1">
           <span>RentSelect</span>
           <span>/</span>
-          <span className="text-slate-600 capitalize">{activeSection.replace('_', ' ')}</span>
+          <span className="text-slate-600">{title}</span>
         </div>
         <div className="flex items-center gap-2">
           <h2 className="text-2xl font-bold text-slate-900 tracking-tight">{title}</h2>

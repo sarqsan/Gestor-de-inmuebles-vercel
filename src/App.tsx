@@ -4265,7 +4265,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-100/70 font-sans text-slate-800 flex flex-col md:flex-row antialiased">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-slate-100/70 font-sans text-slate-800 flex flex-col md:flex-row antialiased">
       {/* Desktop Sidebar Navigation */}
       <Sidebar
         activeSection={activeSection}
@@ -4393,6 +4393,7 @@ export default function App() {
               contratos={scopedContratos}
               cobros={scopedCobros}
               gastos={scopedGastos}
+              prestamos={scopedPrestamos}
               titulares={titularesVisibles}
               candidatos={scopedCandidatos}
               preseleccionadosCount={preselectedCount}

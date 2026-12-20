@@ -466,6 +466,10 @@ export function sembrarEstados(origenes: readonly OrigenDatos[], estado: EstadoL
  */
 const DEPENDENCIAS_PANTALLA: Partial<Record<SectionType, readonly OrigenDatos[]>> = {
   dashboard: ['inmuebles', 'contratos', 'gastos', 'candidatos', 'propietarios'],
+  hub_viviendas: ['inmuebles', 'propietarios', 'contratos'],
+  hub_economico: ['inmuebles', 'contratos', 'gastos'],
+  hub_alquiler: ['inmuebles', 'contratos', 'candidatos', 'solicitudes_seguro'],
+  hub_operaciones: ['inmuebles', 'incidencias'],
   inicio: ['candidatos', 'inmuebles'],
   inmuebles: ['inmuebles', 'propietarios', 'contratos'],
   propietarios: ['propietarios', 'inmuebles'],

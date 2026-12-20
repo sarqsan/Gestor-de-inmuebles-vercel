@@ -15,6 +15,7 @@ import type {
   Incidencia,
   Inmueble,
   PolizaSeguro,
+  Prestamo,
   Propietario,
   SectionType,
   SolicitudSeguroImpago,
@@ -25,6 +26,7 @@ import {
   obtenerHubPropietario,
 } from '../../navegacion/hubsPropietario';
 import { formatEuro } from '../../utils/formatters';
+import { generarTablaAmortizacion } from '../../utils/prestamosEngine';
 import { inmuebleDadoDeBaja } from '../../utils/cicloPatrimonialEngine';
 import { incidenciasNoCerradas } from '../../utils/operacionesEngine';
 
@@ -39,6 +41,7 @@ interface HubPropietarioViewProps {
   contratos: ContratoFormalizacion[];
   cobros: CobroPeriodo[];
   gastos: Gasto[];
+  prestamos?: Prestamo[];
   titulares: Propietario[];
   candidatos: Candidato[];
   preseleccionadosCount: number;
@@ -52,6 +55,7 @@ interface KpiHubItem {
   label: string;
   valor: string;
   sub: string;
+  nota?: string;
   tono?: 'default' | 'emerald' | 'amber' | 'rose' | 'indigo';
 }
 
@@ -102,6 +106,7 @@ export const HubPropietarioView: React.FC<HubPropietarioViewProps> = ({
   contratos,
   cobros,
   gastos,
+  prestamos = [],
   titulares,
   candidatos,
   preseleccionadosCount,
@@ -208,16 +213,60 @@ export const HubPropietarioView: React.FC<HubPropietarioViewProps> = ({
             c.estado !== 'DEVUELTO'
         )
         .reduce((acc, c) => acc + (Number(c.importeRecibido) || 0), 0);
-      const gastosAnio = gastos
-        .filter(
-          (g) =>
-            anioDeGasto(g) === anioActual &&
-            g.estado === 'PAGADO' &&
-            g.tipo !== 'FINANCIACION' &&
-            g.aCargoDe !== 'arrendatario'
-        )
-        .reduce((acc, g) => acc + (Number(g.importe) || 0), 0);
-      const neto = ingresosAnio - gastosAnio;
+
+      let gastosOperativos = 0;
+      let cuotaHipotecaTotal = 0;
+      let interesesHipotecaTotal = 0;
+
+      for (const inm of inmuebles) {
+        const gastosInmAnio = gastos.filter(
+          (g) => g.inmuebleId === inm.id && anioDeGasto(g) === anioActual && g.estado === 'PAGADO'
+        );
+        gastosOperativos += gastosInmAnio
+          .filter((g) => g.tipo !== 'FINANCIACION' && g.aCargoDe !== 'arrendatario')
+          .reduce((acc, g) => acc + (Number(g.importe) || 0), 0);
+
+        const financiacionRegistrada = gastosInmAnio
+          .filter((g) => g.tipo === 'FINANCIACION')
+          .reduce((acc, g) => acc + (Number(g.importe) || 0), 0);
+
+        const prestamosInm = inmuebleDadoDeBaja(inm)
+          ? []
+          : prestamos.filter((p) => p.inmuebleId === inm.id && p.activo);
+
+        let cuotaTabla = 0;
+        let interesesTabla = 0;
+        for (const p of prestamosInm) {
+          const tabla = generarTablaAmortizacion(p);
+          for (const fila of tabla) {
+            if (fila.periodo.startsWith(`${anioActual}-`)) {
+              cuotaTabla += fila.cuota;
+              interesesTabla += fila.intereses;
+            }
+          }
+        }
+
+        cuotaHipotecaTotal += financiacionRegistrada > 0 ? financiacionRegistrada : cuotaTabla;
+        interesesHipotecaTotal += interesesTabla;
+      }
+
+      // Gastos pagados de financiación sin inmueble vinculado (si existiera alguno)
+      const idsInmuebles = new Set(inmuebles.map((i) => i.id));
+      for (const g of gastos) {
+        if (!idsInmuebles.has(g.inmuebleId) && anioDeGasto(g) === anioActual && g.estado === 'PAGADO') {
+          if (g.tipo === 'FINANCIACION') {
+            cuotaHipotecaTotal += Number(g.importe) || 0;
+          } else if (g.aCargoDe !== 'arrendatario') {
+            gastosOperativos += Number(g.importe) || 0;
+          }
+        }
+      }
+
+      const gastosConHipoteca = gastosOperativos + cuotaHipotecaTotal;
+      const netoConHipoteca = ingresosAnio - gastosConHipoteca;
+      const netoSinHipoteca = ingresosAnio - gastosOperativos;
+      const hayHipoteca = cuotaHipotecaTotal > 0;
+
       return [
         {
           label: `Ingresos cobrados ${anioActual}`,
@@ -227,15 +276,25 @@ export const HubPropietarioView: React.FC<HubPropietarioViewProps> = ({
         },
         {
           label: `Gastos pagados ${anioActual}`,
-          valor: formatEuro(gastosAnio),
-          sub: 'Explotación (sin hipotecas)',
+          valor: formatEuro(gastosConHipoteca),
+          sub: hayHipoteca
+            ? `Cuotas de hipoteca incluidas (${formatEuro(cuotaHipotecaTotal)})`
+            : 'Explotación (sin cuotas de hipoteca)',
+          nota: hayHipoteca
+            ? `Sin hipotecas: ${formatEuro(gastosOperativos)}${
+                interesesHipotecaTotal > 0
+                  ? ` · IRPF solo deduce intereses (${formatEuro(interesesHipotecaTotal)})`
+                  : ''
+              }`
+            : undefined,
           tono: 'amber',
         },
         {
           label: `Resultado neto ${anioActual}`,
-          valor: formatEuro(neto),
-          sub: 'Antes de intereses e IRPF',
-          tono: neto >= 0 ? 'indigo' : 'rose',
+          valor: formatEuro(netoConHipoteca),
+          sub: hayHipoteca ? 'Tras cuotas de hipoteca · Antes de IRPF' : 'Antes de intereses e IRPF',
+          nota: hayHipoteca ? `Sin hipotecas: ${formatEuro(netoSinHipoteca)}` : undefined,
+          tono: netoConHipoteca >= 0 ? 'indigo' : 'rose',
         },
       ];
     }
@@ -297,8 +356,10 @@ export const HubPropietarioView: React.FC<HubPropietarioViewProps> = ({
     contratosActivos,
     contratosHistoricos,
     titulares.length,
+    inmuebles,
     cobros,
     gastos,
+    prestamos,
     cobrosPendientesCount,
     candidatos,
     preseleccionadosCount,
@@ -384,7 +445,12 @@ export const HubPropietarioView: React.FC<HubPropietarioViewProps> = ({
             <p className={`text-2xl sm:text-3xl font-bold mt-1.5 tabular-nums tracking-tight ${TONO_VALOR[kpi.tono ?? 'default']}`}>
               {kpi.valor}
             </p>
-            <p className="text-xs text-slate-400 mt-1">{kpi.sub}</p>
+            <p className="text-xs text-slate-500 mt-1">{kpi.sub}</p>
+            {kpi.nota && (
+              <p className="text-[11px] text-slate-400 mt-1 pt-1 border-t border-slate-100 leading-snug">
+                {kpi.nota}
+              </p>
+            )}
           </div>
         ))}
       </div>
